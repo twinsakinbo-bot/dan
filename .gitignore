@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+.netlify/
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+.openai/local*

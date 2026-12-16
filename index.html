@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b2025">
+  <meta name="description" content="Take the Pelagos R through downtown Miami or race the Bayfront Circuit. A single-player driving game.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='%23091b21' d='M0 0H48V48H0z'/%3E%3Cpath fill='%23e0ff43' d='M5 12H16L21 30L31 12H44L25 38H13z'/%3E%3C/svg%3E">
+  <title>Biscayne Velocity · Downtown First Drive</title>
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body data-state="loading">
+  <canvas id="world" aria-label="3D driving scene in Downtown Miami"></canvas>
+  <div class="tint"></div>
+  <section id="title" aria-label="Main menu">
+    <div class="subline"><i class="slats"></i> Downtown First Drive</div>
+    <h1 aria-label="Biscayne Velocity">
+      <svg viewBox="0 0 445 143" role="img" aria-label="Biscayne Velocity">
+        <defs>
+          <path id="lB" d="M0 0H42L50 8V26L43 32L50 37V55L41 64H0ZM16 14V25H33V14ZM16 38V50H33V38Z"/>
+          <path id="lI" d="M0 0H16V64H0Z"/>
+          <path id="lS" d="M9 0H49V14H17V24L42 26L49 33V55L40 64H0V50H32V39L8 37L0 30V9Z"/>
+          <path id="lC" d="M10 0H49V15H20L17 18V46L20 49H49V64H10L0 54V10Z"/>
+          <path id="lA" d="M0 64L13 0H45L57 64H39L37 52H20L18 64ZM22 39H35L31 14H27Z"/>
+          <path id="lY" d="M0 0H18L28 25L39 0H57L36 41V64H19V41Z"/>
+          <path id="lN" d="M0 0H18L36 36V0H52V64H34L16 28V64H0Z"/>
+          <path id="lE" d="M0 0H47V14H17V25H43V38H17V50H47V64H0Z"/>
+          <path id="lV" d="M0 0H19L28 47H31L40 0H58L43 64H15Z"/>
+          <path id="lL" d="M0 0H17V49H45V64H0Z"/>
+          <path id="lO" d="M10 0H42L52 10V54L42 64H10L0 54V10ZM20 14L17 17V47L20 50H32L35 47V17L32 14Z"/>
+          <path id="lT" d="M0 0H53V15H35V64H18V15H0Z"/>
+        </defs>
+        <g fill-rule="evenodd" transform="translate(30 3) skewX(-12)">
+          <g fill="#fff"><use href="#lB"/><use href="#lI" x="56"/><use href="#lS" x="78"/><use href="#lC" x="133"/><use href="#lA" x="184"/><use href="#lY" x="234"/><use href="#lN" x="294"/><use href="#lE" x="352"/></g>
+          <g fill="#ddff42" transform="translate(0 70)"><use href="#lV"/><use href="#lE" x="64"/><use href="#lL" x="117"/><use href="#lO" x="166"/><use href="#lC" x="224"/><use href="#lI" x="279"/><use href="#lT" x="301"/><use href="#lY" x="357"/></g>
+        </g>
+      </svg>
+    </h1>
+    <p id="load" role="status">Loading downtown…</p>
+    <div class="choices">
+      <button class="primary" id="start" aria-label="Start driving">Start driving <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+      <button class="secondary" id="trial" aria-label="Time trial"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M9 2h6m-3 4V2m7 6 2-2m-9 8 4-4"/></svg>Time trial</button>
+    </div>
+    <div class="car-caption"><b>Pelagos R</b><span></span>Miami, FL</div>
+    <button class="secondary" id="retry" hidden>Reload game</button>
+    <noscript>JavaScript is required to drive.</noscript>
+  </section>
+
+  <section id="hud" aria-label="Driving display" hidden>
+    <div id="leftTop">
+      <div class="subline"><i class="slats"></i><span id="mode">Free drive</span></div>
+      <div id="trialInfo" hidden>
+        <b id="timer">00:00.00</b>
+        <span id="counter"></span>
+        <div id="segments"></div>
+      </div>
+    </div>
+    <nav aria-label="Driving actions">
+      <button data-action="trial" aria-label="Time trial" title="Toggle time trial (T)"><svg viewBox="0 0 24 24"><path d="M5 21V4c5-5 8 4 15 0v10c-7 4-10-5-15 0"/></svg><span id="tLabel">Time trial</span></button>
+      <button data-action="camera" aria-label="Camera" title="Change camera (C)"><svg viewBox="0 0 24 24"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+      <button data-action="reset" aria-label="Reset car" title="Reset car (R)"><svg viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 8M4 4v6h6"/></svg></button>
+      <button data-action="pause" aria-label="Pause" title="Pause (Escape)"><svg viewBox="0 0 24 24"><path stroke-width="4" stroke-linecap="butt" d="M8 4v16M16 4v16"/></svg></button>
+    </nav>
+    <div id="guide" hidden><svg id="arrow" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="m12 1 10 19-10-5-10 5z"/></svg><span><small id="meters"></small><strong id="next"></strong></span></div>
+    <div class="map-panel"><canvas id="map" width="420" height="420" aria-label="Local map"></canvas><span id="street">Biscayne Blvd</span></div>
+    <div id="gauge"><div class="speed-line"><span id="gear">N</span><output id="speed" aria-label="Speed in kilometres per hour">0</output></div><div class="meter"><i id="power"></i></div><small>KM/H</small></div>
+    <div id="feedback" role="status" aria-live="polite" hidden></div>
+    <button id="use" class="primary" data-action="interact" hidden>Interact</button>
+    <div id="touch" aria-label="Touch controls">
+      <div class="turn">
+        <button data-drive="left" aria-label="Steer left"><svg viewBox="0 0 24 24"><path stroke-width="3" d="m16 3-9 9 9 9"/></svg></button>
+        <button data-drive="right" aria-label="Steer right"><svg viewBox="0 0 24 24"><path stroke-width="3" d="m8 3 9 9-9 9"/></svg></button>
+      </div>
+      <div class="pedals">
+        <button data-drive="hand" aria-label="Handbrake">P</button>
+        <button data-drive="back" aria-label="Brake and reverse">Brake</button>
+        <button data-drive="go" aria-label="Accelerate">Gas</button>
+      </div>
+    </div>
+    <div id="shortcuts">WASD &nbsp; Drive <i></i> Space &nbsp; Handbrake <i></i> C &nbsp; Camera <i></i> Esc &nbsp; Menu</div>
+  </section>
+  <div id="message" hidden role="dialog" aria-labelledby="dialog-title">
+    <button id="dismiss" aria-label="Dismiss">×</button>
+    <div id="dialog-kind" class="subline"></div>
+    <h2 id="dialog-title"></h2><p id="dialog-text"></p>
+  </div>
+  <dialog id="pause" aria-labelledby="pauseName">
+    <div class="subline"><i class="slats"></i> Downtown First Drive</div>
+    <h2 id="pauseName">Paused</h2>
+    <div id="result" hidden></div>
+    <div class="options">
+      <button id="resume" class="primary">Resume</button>
+      <button id="switch" class="secondary">Start time trial</button>
+    </div>
+    <div id="legend">
+      <span>Drive / reverse</span><kbd>W A S D &nbsp; / &nbsp; Arrows</kbd>
+      <span>Handbrake</span><kbd>Space</kbd>
+      <span>Camera / reset</span><kbd>C &nbsp; / &nbsp; R</kbd>
+      <span>Interact / close</span><kbd>E</kbd>
+      <span>Time trial / free drive</span><kbd>T</kbd>
+    </div>
+    <p id="tour">Bayfront Circuit · 1.31 km</p>
+    <button id="menu">Main menu</button>
+  </dialog>
+  <footer><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL</a></footer>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

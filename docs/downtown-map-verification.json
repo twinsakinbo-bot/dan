@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "roadFeatures": 880,
+  "buildingFootprints": 422,
+  "waterPolygons": 3,
+  "directedSourceEdgeCount": 59,
+  "mappedOsmTurnRestrictionsChecked": [
+    "8291714"
+  ],
+  "courseLengthM": 1311.59,
+  "checkpointCenterlineMaxDeviationM": 0.00781,
+  "waterIntersectionM": 0.0,
+  "buildingCollisionWithRoute": [],
+  "note": "Source map snapshot and digital plan check, not real-world driving advice, street conditions or in-game physics."
+}

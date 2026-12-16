@@ -1,0 +1,13 @@
+# Pelagos R v3 • Carbon art candidate | source and licence manifest
+- **Geometry, badges, materials, studio and display textures:** original work for Biscayne Velocity. No third-party vehicle mesh, branding, copied surface template, stock model or paid service was used. Use the delivered original asset in your project.
+- **Proportion references only:** [Porsche technical dimensions](https://newsroom.porsche.com/dam/jcr%3Ac84793f0-4df0-4f82-830b-24f76f543988/718%20Cayman%20GT4%20RS%20Technical%20Data.pdf.PDF#page=3) and [Porsche 718 overview](https://www.porsche.com/international/models/718/718-cayman-gt4-rs/718-cayman-gt4-rs/) for sports-car scale and wheel/roof proportions. No photos, geometry, logos or drawings from those references are included. The design was not traced.
+- **Display lettering:** DejaVu Sans rasterized on the two original display images. Font binaries are not shipped. [DejaVu license](https://dejavu-fonts.github.io/License.html).
+- **Workflow guidance (not bundled):** [Blender Agent Skills](https://github.com/EL4CTEO/blender-skills), verified checkout 1c54784c5d8fa96e542fa0d570c0db1124cf7073. Used hard-surface, UV/PBR, optimization, asset QA and interchange guidance. Blender 5.2.5 LTS, CPU only. No MCP listener or paid rendering.
+- **QA dependencies (not bundled):** Three.js, Rapier JS and Khronos gltf-validator. Lockfile included in QA.
+
+## Revision notes and source chain
+- Base: project-owned Pelagos R, archived Biscayne Velocity 2.0, vehicle 1.1.0. Original files untouched. Base GLB SHA-256 digests are recorded in `asset-manifest.json`. Candidate is a separate design revision for Carbon's contemporary Miami project. No third-party model, logo, livery, HDRI or photo sampled or re-distributed.
+- This pass: independently drawn panels, grille, ducts, lighting modules, dashboard hardware, tyre height field and base colour, and remapped traffic atlas. New and inherited geometry and textures are for use in the owner's project, not represented as an open-source release. No third-party vehicle assets to attribute.
+- Visual study of [airflow, intake depth and lighting packaging](https://cars.mclaren.com/de-de/artura), reference only. Neither its silhouette nor manufacturer styling were traced. [Blender Agent Skills](https://github.com/EL4CTEO/blender-skills) hard-surface and material workflows, game checks and export pipeline review; guidance only.
+- Procedural texture sources: Python, NumPy, Pillow. The original instrument and infotainment graphics are reused from the approved coupe; the word mark on the 3D body is original text generated with Blender's built-in font. Scripts, not third-party font binaries, are included. No paid APIs, new stock assets or generated photographs are part of this package.
+
