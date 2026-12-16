@@ -1,0 +1,15 @@
+{
+  "retrievedUtcDate": "2026-12-16",
+  "bbox": [
+    -80.1955,
+    25.7585,
+    -80.1815,
+    25.7719
+  ],
+  "officialOSMApiUrl": "https://api.openstreetmap.org/api/0.6/map?bbox=-80.1955,25.7585,-80.1815,25.7719",
+  "originalResponseSha256": "d5e2aeb2ba942acaab45e01cb2fc5ad0c039dc94933cdfe7f98c7f03bf30da45",
+  "replaySourceGzipSha256": "02ec0baca340708344f3e093f5ba6e784d1338ec8650683720bbb98598a6fb1f",
+  "retainedOSMBaseSnapshotWithAdditionalTagsSha256": "1c4d4c094b09d4c7a491ed2919b8f4e948d37c46faf90d312efc96576bda7983",
+  "pointCloudSamplesSha256": "ddd9d382857d5e8a8de709ad7e0641ed8bd6b6de3798d869b08ae45a414d7086",
+  "elevationProfileSha256": "7608a0d007bdfa1ede7a7c0b3cb034f0bda0d672daac68fc3e8948b07ffd3988"
+}

@@ -3,7 +3,7 @@ from sys import argv
 from xml.etree import ElementTree as E
 from pathlib import Path
 import gzip,hashlib
-TAGS='name highway area building building:levels building:min_level roof:shape height min_height width lanes access motor_vehicle junction oneway layer indoor bridge tunnel natural water waterway type restriction'.split()
+TAGS='name highway area building building:levels building:min_level roof:shape height min_height width lanes access motor_vehicle junction oneway layer indoor bridge tunnel natural water waterway type restriction restriction:motorcar except leisure landuse vehicle motorcar bridge:name bridge:movable'.split()
 KEEP={'osm':{'version','generator','copyright','attribution','license'},'bounds':{'minlon','minlat','maxlon','maxlat'},'node':{'id','lat','lon'},'way':{'id'},'relation':{'id'},'nd':{'ref'},'member':{'ref','type','role'},'tag':{'k','v'}}
 def sanitize(f,o):
  root=E.parse(f).getroot()

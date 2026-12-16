@@ -4,16 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b2025">
-  <meta name="description" content="Take the Pelagos R through downtown Miami or race the Bayfront Circuit. A single-player driving game.">
+  <meta name="description" content="Drive Downtown Miami and Brickell, discover landmark exteriors, or race the Bayfront Circuit. An original single-player driving game.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='%23091b21' d='M0 0H48V48H0z'/%3E%3Cpath fill='%23e0ff43' d='M5 12H16L21 30L31 12H44L25 38H13z'/%3E%3C/svg%3E">
-  <title>Biscayne Velocity · Downtown First Drive</title>
+  <title>Biscayne Velocity · Downtown &amp; Brickell</title>
   <link rel="stylesheet" href="./src/style.css">
 </head>
 <body data-state="loading">
   <canvas id="world" aria-label="3D driving scene in Downtown Miami"></canvas>
   <div class="tint"></div>
   <section id="title" aria-label="Main menu">
-    <div class="subline"><i class="slats"></i> Downtown First Drive</div>
+    <div class="subline"><i class="slats"></i> Downtown &amp; Brickell</div>
     <h1 aria-label="Biscayne Velocity">
       <svg viewBox="0 0 445 143" role="img" aria-label="Biscayne Velocity">
         <defs>
@@ -62,8 +62,10 @@
       <button data-action="pause" aria-label="Pause" title="Pause (Escape)"><svg viewBox="0 0 24 24"><path stroke-width="4" stroke-linecap="butt" d="M8 4v16M16 4v16"/></svg></button>
     </nav>
     <div id="guide" hidden><svg id="arrow" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="m12 1 10 19-10-5-10 5z"/></svg><span><small id="meters"></small><strong id="next"></strong></span></div>
-    <div class="map-panel"><canvas id="map" width="420" height="420" aria-label="Local map"></canvas><span id="street">Biscayne Blvd</span></div>
-    <div id="gauge"><div class="speed-line"><span id="gear">N</span><output id="speed" aria-label="Speed in kilometres per hour">0</output></div><div class="meter"><i id="power"></i></div><small>KM/H</small></div>
+    <div class="map-panel"><button id="landmark-open" aria-haspopup="dialog" aria-controls="landmark-card" aria-keyshortcuts="L" title="Browse landmarks (L)" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16M7 21V8l7-4v17M14 10h3l2 3v8M10 10v.5m0 3v.5m0 3v.5"/></svg><span>Landmarks</span>
+    </button><canvas id="map" width="420" height="420" aria-label="Local map"></canvas><span id="street">Biscayne Blvd</span></div>
+    <div id="gauge"><div class="speed-line"><span id="gear">N</span><output id="speed" aria-label="Speed in kilometres per hour">0</output></div><div class="meter"><i id="power"></i></div><small>KM/H</small><div id="driveReadout"><span>Gas</span><span><b id="rpm">900</b> RPM</span></div></div>
     <div id="feedback" role="status" aria-live="polite" hidden></div>
     <button id="use" class="primary" data-action="interact" hidden>Interact</button>
     <div id="touch" aria-label="Touch controls">
@@ -84,8 +86,25 @@
     <div id="dialog-kind" class="subline"></div>
     <h2 id="dialog-title"></h2><p id="dialog-text"></p>
   </div>
+  <div id="landmark-pins" class="landmark-pins" role="group" aria-label="Landmarks visible from the car" hidden></div>
+  <dialog id="landmark-card" aria-labelledby="landmark-title" aria-describedby="landmark-note">
+    <div class="landmark-head">
+      <div class="subline"><i class="slats"></i><span id="landmark-kicker">Miami landmarks</span></div>
+      <button type="button" id="landmark-close" aria-label="Close landmark card" autofocus>×</button>
+    </div>
+    <h2 id="landmark-title" tabindex="-1">Miami landmarks</h2>
+    <p id="landmark-description"></p>
+    <ul id="landmark-facts" aria-label="Building facts" hidden></ul>
+    <p id="landmark-note">The game shows simplified exteriors only. No building access.</p>
+    <div id="landmark-sources" aria-label="Sources" hidden>
+      <a id="landmark-source" target="_blank" rel="noopener noreferrer">Building source <span aria-hidden="true">↗</span></a>
+      <a id="landmark-height-source" target="_blank" rel="noopener noreferrer" hidden>Height source <span aria-hidden="true">↗</span></a>
+    </div>
+    <button type="button" id="landmark-browse" hidden>All landmarks <span aria-hidden="true">→</span></button>
+    <ul id="landmark-list" aria-label="Choose a landmark"></ul>
+  </dialog>
   <dialog id="pause" aria-labelledby="pauseName">
-    <div class="subline"><i class="slats"></i> Downtown First Drive</div>
+    <div class="subline"><i class="slats"></i> Downtown &amp; Brickell</div>
     <h2 id="pauseName">Paused</h2>
     <div id="result" hidden></div>
     <div class="options">
@@ -97,9 +116,11 @@
       <span>Handbrake</span><kbd>Space</kbd>
       <span>Camera / reset</span><kbd>C &nbsp; / &nbsp; R</kbd>
       <span>Interact / close</span><kbd>E</kbd>
+      <span>Landmarks (while stopped)</span><kbd>L</kbd>
       <span>Time trial / free drive</span><kbd>T</kbd>
     </div>
     <p id="tour">Bayfront Circuit · 1.31 km</p>
+    <button id="sound" aria-pressed="false" aria-label="Mute game audio">Sound on</button>
     <button id="menu">Main menu</button>
   </dialog>
   <footer><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL</a></footer>

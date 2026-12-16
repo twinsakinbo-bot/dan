@@ -21,6 +21,14 @@ function clean(p){
   return r;
 }
 const polygon=p=>{const r=clean(p);if(r.length>2&&length(r[0],r.at(-1))<.02)r.pop();return area(r)<0?r.reverse():r;};
+function touches2(a,b,c,d){
+  const f=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+  const u=f(a,b,c),v=f(a,b,d),w=f(c,d,a),x=f(c,d,b);
+  const e=1e-10;
+  return u*v<=e&&w*x<=e&&a[0]>=Math.min(c[0],d[0])-e&&a[0]<=Math.max(c[0],d[0])+e&&
+    a[1]>=Math.min(c[1],d[1])-e&&a[1]<=Math.max(c[1],d[1])+e&&(Math.abs(u)+Math.abs(v)+Math.abs(w)+Math.abs(x)<e)||
+    u*v<-e&&w*x<-e;
+}
 const box2=p=>p.reduce(([x,z,X,Z],v)=>[Math.min(x,v[0]),Math.min(z,v[1]),Math.max(X,v[0]),Math.max(Z,v[1])],[Infinity,Infinity,-Infinity,-Infinity]);
 const direction=(a,b)=>{const l=length(a,b);return l?[(b[0]-a[0])/l,(b[1]-a[1])/l]:[1,0];};
 const offset=(p,n,t)=>[p[0]+n[0]*t,p[1]+n[1]*t];
@@ -33,7 +41,8 @@ function segment(a,b,data={}){
   const l=length(a,b),[ux,uz]=direction(a,b);
   return{a,b,l,ux,uz,rx:-uz,rz:ux,...data};
 }
-function world(s,d,o,y){return[s.a[0]+s.ux*d+s.rx*o,y,s.a[1]+s.uz*d+s.rz*o];}
+const roadRise=(s,d)=>s.g0===undefined?0:lerp(s.g0,s.g1,clamp01(d/s.l));
+function world(s,d,o,y){return[s.a[0]+s.ux*d+s.rx*o,y+roadRise(s,d),s.a[1]+s.uz*d+s.rz*o];}
 const hash=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return h>>>0;};
 const rnd=(seed,i)=>(hash(seed+':'+i)%163811)/163811;
 const cache=new Map();
@@ -47,6 +56,8 @@ const palette={
   inset:[0xd2bdb2,0xdad3bb,0xadbab4,0xcfb8aa,0xc9cdbe,0xaab8bd,0xc7b9ab],
   accent:[0x39847b,0x467886,0xd08475,0xb49867,0x758a67,0x729eaa,0xb9585f,0xd1b576],
   tower:[0x426474,0x547789,0x547b7d,0x627387,0x557286,0x8e9c9f,0x638685],
+  brickell:[0x5a7988,0x5a8786,0x608c9c,0x82918b,0x67899b,0x637e8b,0x506f7e],
+  brickellTrim:[0xd6c9b6,0xe2dacc,0xb6bdad,0xb5b7b3,0xa0b6ba],
   teal:[0x3b5663,0x335264,0x496879,0x3b636f,0x527982,0x44687d,0x678087],
   store:[0x2a3737,0x3f4d4b,0x556767,0x465357,0x657573,0x546570,0x87938b],
   wood:[0x72634e,0x9b7e55,0x8a6650], asphalt:[0x35383c,0x3b3e42,0x53504e], sidewalk:[0xbfc2b5,0xcac4b9,0xb8b8ad],
@@ -170,20 +181,140 @@ function tangentAt(p,i){
   const a=direction(p[i-1],p[i]),b=direction(p[i],p[i+1]),d=[a[0]+b[0],a[1]+b[1]],l=hypot(...d);
   return l>.25?d.map(v=>v/l):b;
 }
-function drawRoad(B,r,p){
-  const half=r.width/2,rr=[]; const z=ROAD+Math.min(.0004,Number(r.layer)||0)*.25;
+function preparedRoad(r){
+  if(r.elevations===undefined)return {points:clean(r.points),elevations:null};
+  if(!Array.isArray(r.points)||!Array.isArray(r.elevations)||r.points.length!==r.elevations.length||r.points.length<2||
+     !r.elevations.every(v=>Number.isFinite(v)&&v>=-.005&&v<40))
+    throw new Error('Malformed bridge/profile elevations (metres): '+(r.id||r.name||'unnamed road'));
+  const points=[],elevations=[];
+  for(const [i,p] of r.points.entries()){
+    if(!Array.isArray(p)||!Number.isFinite(p[0])||!Number.isFinite(p[1]))
+      throw new Error('Non-finite point in elevated road');
+    const n=points.length, y=Math.max(0,r.elevations[i]);
+    if(n){
+      const distance=length(p,points[n-1]),dh=Math.abs(y-elevations[n-1]);
+      if(distance<.08){
+        if(dh>.004)throw new Error('Height step at a duplicate bridge/profile vertex: '+(r.id||r.name||i));
+        continue;
+      }
+      if(dh/distance>.22)throw new Error('Bridge/profile slope exceeds the driveable candidate envelope: '+(r.id||r.name||i));
+    }
+    points.push([p[0],p[1]]);elevations.push(y);
+  }
+  return {points,elevations};
+}
+function shortP(p,y){return [p[0],y,p[1]];}
+function drawRoad(B,r,p,ys,ways,deckSurfaces,join,wet,counts){
+  const half=r.width/2,rr=[],layer=Number(r.layer)||0,base=ys?ROAD:ROAD+clamp(layer,-2,.0004)*.00025;
   for(let i=0;i<p.length;i++){
-    const t=tangentAt(p,i), here=i<p.length-1?direction(p[i],p[i+1]):direction(p[i-1],p[i]);
+    let t=tangentAt(p,i);
+    const end=i===0||i===p.length-1;
+    const here=i<p.length-1?direction(p[i],p[i+1]):direction(p[i-1],p[i]);
+    if(end && ys){
+      const others=ways.get(join(p[i]))||[];
+      // Adjacent ways split at a true graph node share a mitred profile edge, including reversed OSM way order.
+      for(const a of others){
+        if(a.id===r.routeIndex||Math.abs(a.y-ys[i])>.006)continue;
+        const dot=a.d[0]*here[0]+a.d[1]*here[1], f=dot<0?-1:1;
+        if(Math.abs(dot)<.82)continue;
+        const dx=here[0]+f*a.d[0],dz=here[1]+f*a.d[1],v=hypot(dx,dz);
+        t=[dx/v,dz/v];
+        break;
+      }
+    }
+    // Symmetric miter scale from both segment bearings; preserves continuity at the joints.
     const k=clamp(1/Math.max(.6,t[0]*here[0]+t[1]*here[1]),1,1.62);
-    const side=[-t[1],t[0]];
-    rr.push([offset(p[i],side,-half*k),offset(p[i],side,half*k)]);
+    const nx=-t[1],nz=t[0],y=base+(ys?.[i]||0);
+    rr.push([shortP(offset(p[i],[nx,nz],-half*k),y),shortP(offset(p[i],[nx,nz],half*k),y)]);
   }
   for(let j=0;j<rr.length-1;j++){
-    // Same material/color at junction overlaps. Triangle winding for positive Y.
-    deck(B,rr[j][0],rr[j+1][0],rr[j+1][1],rr[j][1],z,col(palette.asphalt[0]));
+    const [a,b]=rr[j],[d,c]=rr[j+1];
+    const screened=wet && (!ys || Math.max(ys[j],ys[j+1])<.008);
+    const q=[a,b,c,d];
+    if(!screened||!wet(q.map(v=>[v[0],v[2]])))B.quad(a,b,c,d,col(palette.asphalt[0]));
+    else{
+      // Render only shoreline-safe patches. Leave wet/unprofiled bridges visibly closed rather
+      // than promise a flat roadway the physics does not provide. At most 2.6m setback.
+      const n=Math.ceil(length(p[j],p[j+1])/2.6);
+      for(let k=0;k<n;k++){
+        const t=k/n,u=(k+1)/n,h=[mix3(a,d,t),mix3(b,c,t),mix3(b,c,u),mix3(a,d,u)];
+        if(!wet(h.map(v=>[v[0],v[2]])))B.quad(...h,col(palette.asphalt[0]));
+        else counts.omittedWetRoadPatches++;
+      }
+    }
+    // Every collider face uses the exact render vertices/diagonal; never rebuild a crooked deck from a midpoint box.
+    if(ys && r.driveable!==false && Math.max(ys[j],ys[j+1])>.008)
+      deckSurfaces.push({a,b,c,d,roadId:r.id??r.routeIndex,w:r.width});
   }
-  if(r.loop===false||length(p[0],p.at(-1))>.1){
-    for(const s of [p[0],p.at(-1)])fill(B,disk(...s,half,12),[],z,col(palette.asphalt[0]));
+  if((!ys||Math.max(...ys)<.008) && (r.loop===false||length(p[0],p.at(-1))>.1)){
+    for(const pt of [p[0],p.at(-1)]){
+      const cap=disk(...pt,half,12);
+      if(!wet||!wet(cap))fill(B,cap,[],base,col(palette.asphalt[0]));
+    }
+  }
+}
+const mix3=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
+function girder(B,A,C,width,side,y0,y1,c){
+  const [ux,uz]=direction([A[0],A[2]],[C[0],C[2]]),nx=-uz,nz=ux;
+  const h=width/2,p=side-h,q=side+h;
+  const P=(r,o,y)=>[r[0]+nx*o,r[1]+y,r[2]+nz*o];
+  const a=P(A,p,y0),b=P(A,q,y0),c_=P(C,q,y0),d=P(C,p,y0);
+  const A1=P(A,p,y1),B1=P(A,q,y1),C1=P(C,q,y1),D1=P(C,p,y1);
+  const co=col(c),caps=col(c,1.12),edge=col(c,.79);
+  B.quad(A1,B1,C1,D1,caps);B.quad(d,c_,b,a,edge);
+  B.quad(a,A1,D1,d,co);B.quad(c_,C1,B1,b,co);
+  B.quad(a,b,B1,A1,edge);B.quad(c_,d,D1,C1,edge);
+}
+function bridgeStructure(parts,roads,surfaces,colliders,waterTest,detail,counts) {
+  for(const q of surfaces){
+    const V=mix3(q.a,q.b,.5),W=mix3(q.d,q.c,.5);
+    const m=mix3(V,W,.5),B=parts('solid',m[0],m[2]),P=parts('props',m[0],m[2]),M=parts('paint',m[0],m[2]);
+    const L=hypot(W[0]-V[0],W[2]-V[2]);if(L<.079)continue;
+    const [ux,uz]=direction([V[0],V[2]],[W[0],W[2]]);
+    // Deck slab side walls follow true mitred edge, with no decorative obstacle in a driving lane.
+    const k=-Math.min(.78,Math.max(.018,m[1]-.016));
+    const under=v=>[v[0],Math.max(GR-.07,v[1]+k),v[2]];
+    B.quad(q.a,q.d,under(q.d),under(q.a),col(0x727d79,.86));
+    B.quad(q.c,q.b,under(q.b),under(q.c),col(0x748382,.89));
+    B.quad(under(q.d),under(q.c),under(q.b),under(q.a),col(0x5b6260));
+    // Shore supports are deliberately generic; mapped river data does not survey the bascule structure.
+    if(detail!=='low'&&L>19&&m[1]>3.25&&waterTest(m[0],m[2])){
+      const near=mix3(V,W,.235),far=mix3(V,W,.765);
+      for(const pt of [near,far]){
+        if(!waterTest(pt[0],pt[2])||pt[1]<2.5)continue;
+        for(const d of [-1,1]){
+          const x=pt[0]-uz*q.w*.23*d,z=pt[2]+ux*q.w*.23*d;
+          cylinder(B,x,z,GR-.13,pt[1]-.47,.83,.57,0x9d9c91,8);
+        }
+      }
+    }
+    for(const [A,C,sign] of [[q.a,q.d,-1],[q.b,q.c,1]]){
+      const edge=hypot(C[0]-A[0],C[2]-A[2]);if(edge<.19)continue;
+      const g=Math.min(13,Math.max(1,Math.ceil(edge/4.4)));
+      for(let j=0;j<g;j++){
+        const p=mix3(A,C,j/g),u=mix3(A,C,(j+1)/g),c=mix3(p,u,.5);
+        if(c[1]<.67)continue;
+        const s=segment([p[0],p[2]],[u[0],u[2]]);
+        const x=c[0]+s.rx*.22*sign,z=c[2]+s.rz*.22*sign;
+        // Interior side of adjacent parallel copies is not a useful rail. Skip conflicting raised road surfaces.
+        const near=roads.get(x,z).some(s_=>{
+          if(s_.r.id===q.roadId||s_.roadId===q.roadId||s_.g0===undefined)return false;
+          const d=clamp((x-s_.a[0])*s_.ux+(z-s_.a[1])*s_.uz,0,s_.l);
+          return Math.abs(ROAD+roadRise(s_,d)-c[1])<.85 && d2(x,z,s_)<(s_.w/2+.07)**2;
+        });
+        if(near)continue;
+        girder(P,p,u,.235,sign*.075,.012,.352,0xb8b5aa);
+        girder(P,p,u,.075,sign*.091,.988,1.065,0x52686b);
+        girder(P,p,u,.058,sign*.091,.655,.705,0x718684);
+        const h=.92,dy=u[1]-p[1],pitch=Math.atan2(dy,s.l);
+        cylinder(P,x,z,c[1]+.27,.72,.052,.045,0x778786,6);
+        colliders.push({x,z,y:c[1]+.105+h*.5,hx:hypot(s.l,dy)*.5+.009,hz:.135,hy:h*.5,yaw:-Math.atan2(s.uz,s.ux),pitch});
+        counts.bridgeRailColliders++;
+      }
+      // Pale-painted lane edge lies inside the actual mesh edge and follows the exact grade.
+      const X=mix3(q.a,q.b,sign<0?.019:.981), Y=mix3(q.d,q.c,sign<0?.019:.981);
+      girder(M,X,Y,.077,0,.006,.007,0xcad2bd);
+    }
   }
 }
 const shops=['BAY COFFEE','MARINA MARKET','ORCHID STUDIO','PALM CAFE','TIDE GALLERY','COAST DELI','BAY BICYCLES','CORAL GOODS','MANGO CLUB'];
@@ -209,19 +340,20 @@ function caption(B,s,x,y,o,message,height,c){
     }
   }
 }
-function facade(s,kind,H,seed,B,Glass,front,mode,foundation){
+function facade(s,kind,H,seed,B,Glass,front,mode,foundation,brickell){
   const {l}=s;if(l<1.8||H<2.4)return;
   const tall=kind==='tower', wing=kind==='wing', park=kind==='park', neutral=pick(palette.inset,seed,4), accent=pick(palette.accent,seed,7);
-  const trim=pick(palette.ledge,seed,8),siding=tall?pick(palette.tower,seed,3):pick(palette.stucco,seed,4);
+  const trim=pick(brickell?palette.brickellTrim:palette.ledge,seed,8),towers=brickell?palette.brickell:palette.tower;
+  const siding=tall?pick(towers,seed,3):pick(palette.stucco,seed,4);
   const store=pick(palette.store,seed,8);
   const shop=front&&H>=4.6&&!park&&!wing&&mode!=='skyline';
-  const bay=shop?(tall?5.15:3.72):Math.min(3.1,H*.24),top=H-.44;
+  const bay=shop?(tall?(brickell?5.75:5.15):3.72):Math.min(3.1,H*.24),top=H-.44;
   const ground=Math.min(top,bay+foundation),x=.34,span=l-x*2;
   if(span<.6)return;
   if(mode==='skyline'){
     // Far façades retain visible floor/grouped window bands without submitting individual panes.
     const levels=Math.max(1,Math.min(34,Math.floor((H-foundation)/(tall?7.2:3.5))));
-    if(tall)fac(Glass,s,.19,l-.38,foundation+2.18,Math.max(.1,H-foundation-2.62),col(pick(palette.tower,seed,71),.85),-.017);
+    if(tall)fac(Glass,s,.19,l-.38,foundation+2.18,Math.max(.1,H-foundation-2.62),col(pick(towers,seed,71),.85),-.017);
     for(let j=0;j<levels;j++){
       const y=foundation+(H-foundation-.39)*(j+1)/(levels+1);
       if(!tall)fac(Glass,s,.58,l-1.16,y-.24,Math.min(1.49,H-.31-y),col(pick(palette.teal,seed,j+10),.84),-.023);
@@ -230,7 +362,7 @@ function facade(s,kind,H,seed,B,Glass,front,mode,foundation){
     return;
   }
   const story=H<8?Math.max(2.55,H-bay-.85):(tall?3.61:3.17);
-  const stepX=park?5.7:(tall?3.15:3.26);const n=Math.max(1,Math.min(60,Math.floor(span/stepX+.3)));
+  const stepX=park?5.7:(tall?3.15:3.26)*(brickell&&mode==='reduced'?1.35:1);const n=Math.max(1,Math.min(60,Math.floor(span/stepX+.3)));
   const step=span/n,bits=mode==='full';
   const m=Math.min(85,Math.max(0,Math.floor((top-ground+.45)/story)));
   const gradient=(i,j)=>col(pick(palette.teal,seed,i*97+j*11+19),.85+rnd(seed,j*37+i)*.24);
@@ -285,7 +417,7 @@ function facade(s,kind,H,seed,B,Glass,front,mode,foundation){
   }else{
     if(m===0&&shop)return;
     if(tall&&m>0){
-      fac(Glass,s,.27,l-.54,ground,top-ground,col(pick(palette.tower,seed,27),.89),-.014);
+      fac(Glass,s,.27,l-.54,ground,top-ground,col(pick(towers,seed,27),.89),-.014);
     }
     for(let j=0;j<m;j++){
       const y=ground+j*story, y1=y+(tall?.12:.41),h=Math.min(top-y1,tall?story-.27:Math.min(story-.75,1.76));
@@ -312,6 +444,19 @@ function facade(s,kind,H,seed,B,Glass,front,mode,foundation){
           }
         }
       }
+    }
+  }
+  if(tall&&brickell&&mode!=='skyline'&&l>7&&H>30){
+    // Brickell styling: entry podium and thinner pale horizontal bands. No building imitates an existing facade.
+    const ledge=col(trim,.92);
+    const y=shop?bay+foundation:foundation+3.2;
+    for(const t of [y-.08,y+2.95]){
+      if(t>=H-.2) continue;
+      cube(B,s,.08,l-.08,t,.20,-(bits?.24:.17),-.005,ledge);
+    }
+    if(front&&bits)for(let j=1;j<Math.min(m,22);j+=4){
+      const y1=Math.min(top-.16,ground+story*j);
+      cube(B,s,.063,l-.063,y1,.092,-.15,-.006,col(trim,.89));
     }
   }
   if(bits){
@@ -438,40 +583,228 @@ function roofObjects(B,b,seed){
     cube(B,s,.017,s.l-.017,H-.07,b.type==='tower'?.35:.31,0,.087,col(pick(palette.ledge,seed,7)));
   }
 }
+// Landmark-specific art direction on mapped footprints. Prototype silhouettes, never survey elevations or photo assets.
+const landmarkSpecs={
+  'osm/way/290629021':{
+    id:'freedom-tower',name:'Freedom Tower',district:'Downtown',reference:'https://freedomtower.mdc.edu/about/',
+    description:'Miami Dade College’s historic tower. Look for the warm stone shaft, layered cornices and lantern roof.'
+  },
+  'osm/way/676817045':{
+    id:'panorama-tower',name:'Panorama Tower',district:'Brickell',reference:'https://www.panoramatower.com/',
+    description:'A mixed-use Brickell high-rise, interpreted with a broad podium and pale balcony ribbons.'
+  }
+};
+function shell(B,rings,levels,c,cap=true){
+  for(let i=0;i<rings.length-1;i++){
+    const p=rings[i],q=rings[i+1],u=levels[i],v=levels[i+1];
+    for(let j=0;j<p.length;j++){
+      const k=(j+1)%p.length,cc=col(c,.88+.10*(j%5)/4);
+      B.quad(shortP(p[j],u),shortP(q[j],v),shortP(q[k],v),shortP(p[k],u),cc);
+    }
+  }
+  if(cap)fill(B,rings.at(-1),[],levels.at(-1),col(c,1.10));
+}
+function scaledRing(p,x,z,amount,dX=0,dZ=0){
+  return p.map(q=>[x+(q[0]-x)*amount+dX,z+(q[1]-z)*amount+dZ]);
+}
+function rectRing(p,x,z,W,D){
+  const d=outline(p).sort((a,b)=>b.l-a.l)[0];
+  const [u,v]=d?[d.ux,d.uz]:[1,0];
+  return [[-W,-D],[W,-D],[W,D],[-W,D]].map(([a,b])=>[x+u*a-v*b,z+v*a+u*b]);
+}
+function arch(B,s,x,w,y,h,c,out=0){
+  if(w<.15||h<.18)return;
+  const l=x-w/2,r=x+w/2,a=h-w*.44;
+  const P=(d,v)=>world(s,d,out,v);
+  B.quad(P(l,y),P(l,y+a),P(r,y+a),P(r,y),c);
+  for(let j=0;j<8;j++){
+    const d=(1-j/8)*Math.PI,e=(1-(j+1)/8)*Math.PI;
+    B.tri(P(x+w*.5*Math.cos(d),y+a+w*.44*Math.sin(d)),P(x+w*.5*Math.cos(e),y+a+w*.44*Math.sin(e)),P(x,y+a),c);
+  }
+}
+function freedom(b,B,Gul,bits){
+  const {x,z,w,d}=b.extent,H=b.H,bas=H*.17,shaft=H*.72,attic=H*.83,lan=H*.92;
+  const cream=0xcfc1a3,mold=0xede0c4,shadow=0x8b7a61,coal=0x31505a;
+  const half=Math.min(w,d)*.239;
+  const sq=k=>rectRing(b.p,x,z,half*k,half*k*.93);
+  const S=sq(1),T=sq(.87),U=sq(.64),V=sq(.49);
+  shell(B,[b.p,b.p],[0,bas],cream);
+  shell(B,[S,S],[bas,shaft],0xdfcfab);
+  shell(B,[S,S],[shaft-.72,shaft+.43],mold);
+  shell(B,[S,T],[shaft+.43,shaft+1.72],0xb0a082);
+  shell(B,[T,T],[shaft+1.72,attic],cream);
+  shell(B,[T,U],[attic,attic+.78],mold);
+  shell(B,[U,U],[attic+.78,lan],0xd5c29a);
+  const lead=disk(x,z,half*.50,16),rise=disk(x,z,half*.41,16),shoulder=disk(x,z,half*.27,16),tip=disk(x,z,half*.14,16);
+  shell(B,[lead,lead,rise,shoulder,tip],[lan-.21,lan+.57,H*.947,H*.974,H*.989],0xb99572);
+  shell(B,[tip,tip],[H*.989,H],0xe9d6a4);
+  for(const e of outline(b.p)){
+    if(e.l<1.8)continue;
+    for(const y of [2.06,bas-2.2,bas-.54]){
+      cube(B,e,.045,e.l-.045,y,.23,-.18,-.005,col(mold,.95));
+    }
+    const n=Math.max(1,Math.floor(e.l/3.18));
+    for(let j=0;j<n;j++){
+      const pos=(j+.5)*e.l/n,tw=Math.min(e.l/n*.56,1.52);
+      arch(Gul,e,pos,tw*1.22,2.30,3.35,col(shadow),-.022);
+      arch(Gul,e,pos,tw,2.44,3.02,col(coal,.93),-.031);
+      fac(Gul,e,pos-tw*.29,tw*.58,7.24,Math.max(1.15,bas*.23),col(coal,.84),-.025);
+      if(bits&&j%2===0)cube(B,e,pos-tw*.76,pos-tw*.59,.16,bas-.45,-.18,-.007,col(mold,.92));
+    }
+  }
+  for(const e of outline(S)){
+    const stories=bits?12:9;
+    for(let j=0;j<stories;j++){
+      const y=bas+(shaft-bas-1.03)*j/(stories+.32),ht=Math.min(2.65,shaft-y-1);
+      if(ht<.2)continue;
+      for(const pos of [.26,.50,.74]){
+        fac(Gul,e,e.l*pos-.64,1.28,y+.42,ht,col(coal,.81+j%3*.06),-.016);
+        fac(B,e,e.l*pos-.78,1.56,y+.31,.109,col(mold),-.038);
+      }
+    }
+    for(const pos of [.042,.93])cube(B,e,e.l*pos,e.l*pos+.28,bas-.06,shaft-bas-.03,-.24,-.004,col(mold,.96));
+  }
+  for(const r of [T,U])for(const e of outline(r)){
+    const isLow=r===T, y=isLow?shaft+2.28:attic+1.16, ht=Math.max(.96,(isLow?attic:lan)-y-.47);
+    for(const pos of [.25,.50,.75]){
+      arch(Gul,e,e.l*pos,Math.min(1.55,e.l*.19),y,ht,col(coal,.79),-.026);
+    }
+  }
+}
+function panorama(b,B,Gul,bits){
+  const {x,z}=b.extent,H=b.H,P=b.p;
+  // Generously stepped podium, continuous pale slab edges, slim upper service crown.
+  const plinth=H*.156,terrace=H*.187,gl=H*.949,cap=H*.979;
+  const upper=scaledRing(P,x,z,.786,1.15,-1.12), inset=scaledRing(P,x,z,.642,1.5,-1.8),
+        crown=scaledRing(P,x,z,.535,.82,-2.1);
+  const warm=0xb5b2a7,pearl=0xd4d9d6,ocean=0x789497,seam=0x40545b;
+  shell(B,[P,P],[0,plinth],warm);
+  shell(B,[P,upper],[plinth,terrace],pearl);
+  shell(B,[upper,upper],[terrace,gl],ocean);
+  shell(B,[upper,inset],[gl,gl+1.4],pearl);
+  shell(B,[inset,inset],[gl+1.4,cap],0x8ea4ae);
+  shell(B,[inset,crown,crown],[cap-1.14,cap+1.15,H],0xd6ddd8);
+  for(const e of outline(P)){
+    if(e.l<2.2)continue;
+    const n=Math.min(17,Math.ceil(e.l/3.8)),gate=e.l/n;
+    for(let b0=0;b0<n;b0++){
+      const a=b0*gate+.11,W=gate-.22;
+      if(W>.35)fac(Gul,e,a,W,.75,6.59,col(0x376572,.84+b0%4*.03),-.022);
+      fac(B,e,a-.071,.093,0,7.37,col(pearl),-.056);
+      if(bits&&b0%2===1&&W>1){
+        cube(B,e,a+.06,a+W-.06,6.91,.23,-.38,-.008,col(0x7e827d));
+        fac(Gul,e,a+.05,W-.1,7.19,.40,col(seam),-.027);
+      }
+    }
+    const strips=bits?7:6;
+    for(let j=0;j<strips;j++){
+      const y=8.3+j*(plinth-9.45)/strips;
+      if(e.l>2.5)fac(Gul,e,.195,e.l-.37,y,1.14,col(j%3===2?0x698589:0x4d666a),-.016);
+      cube(B,e,.034,e.l-.034,y+1.32,.112,-.19,-.003,col(pearl,.92));
+    }
+  }
+  for(const e of outline(upper)){
+    if(e.l<2)continue;
+    const step=bits?3.14:4.45,max=Math.min(74,Math.floor((gl-terrace-.23)/step));
+    const n=clamp(Math.round(e.l/3.66),1,16);
+    for(let j=0;j<max;j++){
+      const y=terrace+.45+j*step, w=e.l/n;
+      // Continuous horizontal relief stays readable from the bridge, without a transparency pass.
+      fac(Gul,e,.104,e.l-.208,y,Math.min(2.13,step*.74),col(ocean,.88+(j%7)*.015),-.016);
+      if(j%2===0||bits)fac(B,e,0,e.l,y-.102,.171,col(pearl,1.03),-.052);
+      if(bits&&j<15)for(let i=1;i<n;i++)fac(B,e,i*w-.029,.058,y,2.08,col(seam,.98),-.031);
+    }
+    if(bits&&e.l>5.85){
+      for(const f of [.047,.89])cube(B,e,e.l*f,e.l*f+.27,terrace-.03,gl-terrace+.26,-.19,-.004,col(pearl,.96));
+    }
+  }
+  for(const e of outline(inset))if(e.l>2)fac(B,e,.14,e.l-.28,gl+2.1,cap-gl-2.6,col(0x647e85),-.014);
+}
 export function buildCity({scene,map,detail='auto'}={}){
   if(!scene?.isObject3D||!map||!map.bounds)throw new Error('buildCity requires scene and metric map.bounds');
   let {minX,minZ,maxX,maxZ}=map.bounds;
   if(![minX,minZ,maxX,maxZ].every(Number.isFinite)||minX>=maxX||minZ>=maxZ||Math.max(maxX-minX,maxZ-minZ)>1e4)
     throw new Error('City extent must be finite and between 0 and 10000 metres.');
-  const root=new T.Group(); root.name='Biscayne City · footprint-based';scene.add(root);
-  const lists=new Map(),mats=new Map();
-  const counts={buildings:0,water:0,parks:0,roads:0,segments:0,intersections:0,colliders:0,windowTriangles:0,triangles:0,meshes:0,drawCallsUnculled:0,props:{palms:0,lamps:0,benches:0,signals:0},meshByKind:{}};
-  const B=(kind,x=0,z=0,far=false)=>{
-    const t=far?'all':Math.floor(x/CS)+':'+Math.floor(z/CS),k=kind+'/'+t;
+  const root=new T.Group(); root.name='Biscayne City · footprint-based';
+  const lists=new Map(),mats=new Map(),landmarks=[],landmarkMeshes=[],poi=new Map();
+  const counts={buildings:0,water:0,parks:0,roads:0,segments:0,intersections:0,colliders:0,windowTriangles:0,triangles:0,meshes:0,drawCallsUnculled:0,props:{palms:0,lamps:0,benches:0,signals:0},meshByKind:{},deckSurfaces:0,bridgeRailColliders:0,omittedWetRoadPatches:0};
+  const B=(kind,x=0,z=0,far=false,key='')=>{
+    const t=key|| (far?'all':Math.floor(x/chunkSize)+':'+Math.floor(z/chunkSize)),k=kind+'/'+t;
     if(!lists.has(k))lists.set(k,new Batch(kind,k));
     return lists.get(k);
   };
   const roads=new Grid(30), footprint=new Grid(22), waters=new Grid(72), lawns=new Grid(42), nodes=new Map(), propOcc=new Grid(8);
-  const segments=[],areas=[],blgs=[],junctions=[];
+  const segments=[],areas=[],greens=[],blgs=[],junctions=[];
   const blocked=(x,z,extra=0,unless=null)=>roads.get(x,z).some(o=>o!==unless&&d2(x,z,o)<=(o.w/2+extra)**2);
   const closest=(x,z)=>roads.get(x,z).reduce((d,s)=>Math.min(d,Math.sqrt(d2(x,z,s))-s.w/2),Infinity);
   const fullMode=detail!=='low';
+  const extentSize=Math.max(maxX-minX,maxZ-minZ),chunkSize=extentSize>2280?256:CS;
+  for(const o of map.water||[]){
+    const p=polygon(o.points);if(p.length<3||Math.abs(area(p))<.2)continue;
+    const b={p,holes:(o.holes||[]).map(polygon).filter(h=>h.length>2),extent:span(p)};
+    areas.push(b);waters.insert(...box2(p),b);
+    fill(B('water',0,0,true),p,b.holes,WATER,col(0x3b9ba1));counts.water++;
+  }
+  const inWater=(x,z)=>waters.get(x,z).some(b=>inPoly(x,z,b));
+  const shore=new Grid(28);
+  if(maxZ>1120)for(const b of areas)for(const r of [b.p,...b.holes])
+    for(let i=0;i<r.length;i++){
+      const a=r[i],p=r[(i+1)%r.length],[x,z,X,Z]=box2([a,p]);
+      if(length(a,p)>.01)shore.insert(x,z,X,Z,{a,p});
+    }
+  const wet=maxZ>1120?(q)=>{
+    if(q.some(([x,z])=>inWater(x,z)))return true;
+    const [x,z,X,Z]=box2(q),c=shore.cell;
+    for(let i=Math.floor(x/c);i<=Math.floor(X/c);i++)for(let j=Math.floor(z/c);j<=Math.floor(Z/c);j++)
+      for(const {a,p} of shore.tiles.get(i+','+j)||[]){
+        if(contains(...a,q)||contains(...p,q)||q.some((u,k)=>touches2(u,q[(k+1)%q.length],a,p)))return true;
+      }
+    return false;
+  }:null;
+  const ways=new Map(),deckSurfaces=[];
+  const join=p=>p.map(v=>Math.round(v*100)).join(',');
+  const roadsPrepared=(map.roads||[]).map(preparedRoad);
+  for(const [i,{points:p,elevations:y}] of roadsPrepared.entries()){
+    if(!y||p.length<2)continue;
+    for(const j of [0,p.length-1]){
+      const key=join(p[j]),v=ways.get(key)||[],d=tangentAt(p,j);
+      v.push({id:i,y:y[j],d});ways.set(key,v);
+    }
+  }
   const race=clean(map.route?.map(o=>Array.isArray(o)?o:[o.x,o.z])||[]);
   const raceSeg=race.slice(1).map((p,i)=>segment(race[i],p)).filter(x=>x.l>.1);
   const raceDistance=(x,z)=>raceSeg.length?Math.sqrt(raceSeg.reduce((sum,s)=>Math.min(sum,d2(x,z,s)),Infinity)):45;
+  const addedSouth=maxZ>1120;
+  const districtFocus=new Grid(94);
+  if(addedSouth)for(const [j,r] of (map.roads||[]).entries()){
+    if(!/(brickell avenue|south miami avenue|southwest 8th street|southeast 8th street|brickell bay drive)/i.test(r.name||''))continue;
+    const p=roadsPrepared[j].points;
+    for(let i=1;i<p.length;i++){
+      if(Math.max(p[i][1],p[i-1][1])<746)continue;
+      const s=segment(p[i-1],p[i]),[x,z,X,Z]=box2([s.a,s.b]);
+      if(s.l>.08)districtFocus.insert(x-82,z-82,X+82,Z+82,s);
+    }
+  }
+  const scenicDistance=(x,z)=>{
+    const r=raceDistance(x,z);
+    if(z<700||r<59||!addedSouth)return r;
+    const d=districtFocus.get(x,z).reduce((d,s)=>Math.min(d,d2(x,z,s)),Infinity);
+    // Keep additional north-south corridors lively while preserving a compact southern draw budget.
+    return Math.min(r,59+Math.sqrt(d)*.86);
+  };
   const v2Opacity=fullMode?.42:.40;
   let id=0;
   for(const [i,r] of (map.roads||[]).entries()){
-    const p=clean(r.points), w=clamp(Number(r.width)||7.4,1.9,38), walk=['pedestrian','footway','path','cycleway','steps'].includes(r.highway),
+    const {points:p,elevations:g}=roadsPrepared[i], w=clamp(Number(r.width)||7.4,1.9,38), walk=['pedestrian','footway','path','cycleway','steps'].includes(r.highway),
           bridge=!!r.bridge||Number(r.layer)>0&&r.highway!=='motorway_link';
     if(p.length<2)continue;
     const center=p[Math.floor(p.length/2)];counts.roads++;
     if(walk)counts.walks=(counts.walks||0)+1;
-    const meta={...r,width:w};
+    const meta={...r,width:w,routeIndex:i};
     // Long ways split by adjacent segments so the GPU can frustum-cull street sheets.
     for(let j=0,travel=0;j<p.length-1;j++){
       const s=segment(p[j],p[j+1],{travel,w,roadId:i,index:j,id:id++,lanes:r.lanes,oneway:r.oneway===true||String(r.oneway)==='yes'||r.oneway==='1',
-                          walk,bridge,r});
+                          walk,bridge,g0:g?.[j],g1:g?.[j+1],grade:!!g&&(Math.max(g[j],g[j+1])>.013),r});
       if(s.l<.08)continue;
       counts.segments++;segments.push(s);
       const [x,z,X,Z]=box2([s.a,s.b]), m=w/2+19;
@@ -490,12 +823,12 @@ export function buildCity({scene,map,detail='auto'}={}){
       }
     }else{
       // Apply the actual polyline's cross-section continuity across each original OSM way.
-      drawRoad(B('road',...center),meta,p);
+      drawRoad(B('road',...center),meta,p,g,ways,deckSurfaces,join,wet,counts);
     }
   }
   for(const {a,ss} of nodes.values()){
     if(ss.length<3)continue;
-    const veh=ss.filter(x=>!x.s.bridge&&!x.s.walk);
+    const veh=ss.filter(x=>!x.s.bridge&&!x.s.walk&&!x.s.grade);
     if(veh.length<3)continue;
     // Paved intersection radius joins buffered approaches. Flags denote simulated markings, not surveyed lane designs.
     const size=Math.min(7.25,Math.max(...veh.map(x=>x.s.w*.46)));
@@ -507,21 +840,15 @@ export function buildCity({scene,map,detail='auto'}={}){
     const [x,z]=j.a,r=j.r+8;
     jt.insert(x-r,z-r,x+r,z+r,j);
   }
-  for(const o of map.water||[]){
-    const p=polygon(o.points);if(p.length<3||Math.abs(area(p))<.2)continue;
-    const b={p,holes:(o.holes||[]).map(polygon).filter(h=>h.length>2),extent:span(p)};
-    areas.push(b);waters.insert(...box2(p),b);
-    fill(B('water',0,0,true),p,b.holes,WATER,col(0x3b9ba1));
-    counts.water++;
-  }
-  const inWater=(x,z)=>waters.get(x,z).some(b=>inPoly(x,z,b));
   for(const o of map.parks||map.green||[]){
     const p=polygon(o.points);if(p.length<3||Math.abs(area(p))<1)continue;
     const b={p,holes:(o.holes||[]).map(polygon).filter(h=>h.length>2),extent:span(p)};
-    lawns.insert(...box2(p),b);counts.parks++;
+    lawns.insert(...box2(p),b);greens.push({...b,seed:String(o.id||p[0])});counts.parks++;
     fill(B('land',b.extent.x,b.extent.z),p,b.holes,GR+.009,col(pick(palette.ground,String(o.id||p[0]),7),.96));
   }
-  fill(B('land',0,0,true),[[minX-53,minZ-53],[maxX+53,minZ-53],[maxX+53,maxZ+53],[minX-53,maxZ+53]],[],GR,col(0xa6ac9a));
+  const boundary=(map.coveragePolygons||[]).map(polygon).filter(p=>p.length>2);
+  if(boundary.length)for(const p of boundary)fill(B('land',0,0,true),p,[],GR,col(0xa6ac9a));
+  else fill(B('land',0,0,true),[[minX-53,minZ-53],[maxX+53,minZ-53],[maxX+53,maxZ+53],[minX-53,maxZ+53]],[],GR,col(0xa6ac9a));
   for(const [i,x] of (map.buildings||[]).entries()){
     const p=polygon(x.points);if(p.length<3||Math.abs(area(p))<.7)continue;
     const extent=span(p);
@@ -530,29 +857,42 @@ export function buildCity({scene,map,detail='auto'}={}){
        holes=(x.holes||[]).map(polygon).filter(h=>h.length>2),seed=String(x.id||p[0]||i);
     const tagged=String(x.building||x.kind||'');
     const type=tagged.includes('parking')?'park':H>27?'tower':H<6.2?'wing':rnd(seed,71)<.098&&H>11&&H<26?'park':'block';
-    const rr=raceDistance(extent.x,extent.z);
+    const rr=scenicDistance(extent.x,extent.z);
     if(tagged==='roof'&&foundation===0){ // OSM covered loading/porch roof polygons are not full masonry walls.
       if(H<3.5)continue;
     }
-    const b={p,extent,H,holes,type,foundation,seed,rr};
+    const brickell=String(x.district||'').toLowerCase()==='brickell'||addedSouth&&extent.z>812;
+    const id=String(x.id||'');
+    const landmark=addedSouth?landmarkSpecs[id.split('/').slice(0,3).join('/').split('#')[0]]:null;
+    const b={p,extent,H,holes,type,foundation,seed,rr,brickell,landmark,osmId:id};
     footprint.insert(...box2(p),b);blgs.push(b);counts.buildings++;
   }
   const inBuilding=(x,z,eps=0)=>footprint.get(x,z).some(b=>inPoly(x,z,b)||eps>0&&outline(b.p).some(s=>d2(x,z,s)<eps*eps));
   const colliders=[];
+  bridgeStructure(B,roads,deckSurfaces,colliders,inWater,detail,counts);counts.deckSurfaces=deckSurfaces.length;
   for(const b of blgs){
     const {x,z}=b.extent, seed=b.seed;
-    const walls=B('solid',x,z),glass=B('glass',x,z),edges=outline(b.p),siding=b.type==='tower'?
-      pick(palette.tower,seed,3):pick(palette.stucco,seed,4);
-    fill(walls,b.p,b.holes,b.H,col(pick(palette.roof,seed,7),1.03));
-    if(b.foundation>.25)fill(walls,b.p,b.holes,b.foundation,col(siding,.79));
-    const mode=(b.rr>178||!fullMode&&b.rr>89)?'skyline':fullMode&&b.H>=3.1&&b.rr<76?'full':'reduced';
+    const info=b.landmark,tag=info?'poi:'+info.id:'',walls=B('solid',x,z,false,tag),glass=B('glass',x,z,false,tag),edges=outline(b.p),siding=b.type==='tower'?
+      pick(b.brickell?palette.brickell:palette.tower,seed,3):pick(palette.stucco,seed,4);
+    if(info){
+      const record={...info,x,z,heightM:b.H,osmId:b.osmId,style:'Interpretive exterior, no interior'};
+      poi.set(tag,record);landmarks.push(record);
+      (info.id==='freedom-tower'?freedom:panorama)(b,walls,glass,fullMode);
+    }else{
+      fill(walls,b.p,b.holes,b.H,col(pick(palette.roof,seed,7),1.03));
+      if(b.foundation>.25)fill(walls,b.p,b.holes,b.foundation,col(siding,.79));
+    }
+    const farLOD=addedSouth?(b.brickell?137:163):178;
+    const mode=(b.rr>farLOD||!fullMode&&b.rr>89)?'skyline':fullMode&&b.H>=3.1&&b.rr<76?'full':'reduced';
     const [cx,cz]=[b.extent.x,b.extent.z];
     for(const s of edges){
       const [sx,,sz]=world(s,s.l*.5,0,0);
       const near=closest(sx,sz),front=near<13.5 && !blocked(sx,sz);
       const shade=clamp01(.86+.07*s.ux-.06*s.uz+v2Opacity*.18);
-      fac(walls,s,0,s.l,Math.max(GR,b.foundation),b.H-Math.max(GR,b.foundation),col(siding,shade));
-      facade(s,b.type,b.H,seed+'/'+Math.round(s.a[0]*100)+','+Math.round(s.a[1]*100),walls,glass,front,mode,b.foundation);
+      if(!info) {
+        fac(walls,s,0,s.l,Math.max(GR,b.foundation),b.H-Math.max(GR,b.foundation),col(siding,shade));
+        facade(s,b.type,b.H,seed+'/'+Math.round(s.a[0]*100)+','+Math.round(s.a[1]*100),walls,glass,front,mode,b.foundation,b.brickell);
+      }
       if(s.l>2.35&&b.foundation<1&&b.H>1.2){
         // Narrow solid boundary. Split long walls; do not fill irregular or courtyard lots with oversized rectangles.
         const n=Math.max(1,Math.ceil(s.l/30));
@@ -566,11 +906,11 @@ export function buildCity({scene,map,detail='auto'}={}){
         }
       }
     }
-    for(const h of b.holes)for(const s of outline(h)){
+    if(!info)for(const h of b.holes)for(const s of outline(h)){
       // Courtyard inner side faces the hole; keep geometry visible from inside.
       fac(walls,segment(s.b,s.a),0,s.l,Math.max(GR,b.foundation),b.H-Math.max(GR,b.foundation),col(siding,.77));
     }
-    if(b.H>45||mode==='full')roofObjects(walls,b,seed);
+    if(!info&&(b.H>45||mode==='full'))roofObjects(walls,b,seed);
   }
   const nearJunction=(x,z,r=0)=>jt.get(x,z).some(o=>hypot(x-o.a[0],z-o.a[1])<o.r+r);
   const roadIsWideEnough=s=>s.w>=5.8;
@@ -581,8 +921,8 @@ export function buildCity({scene,map,detail='auto'}={}){
     if(s.l<1)continue;
     const crossing=(d,o=0)=>{
       const [x,,z]=world(s,d,o,0);
-      if(nearJunction(x,z,2.5))return true;
-      return roads.get(x,z).some(xtra=>xtra.roadId!==s.roadId&&!xtra.walk&&d2(x,z,xtra)<(xtra.w/2+.39)**2&&Math.abs(s.ux*xtra.ux+s.uz*xtra.uz)<.965);
+      if(!s.grade&&(nearJunction(x,z,2.5)||wet&&inWater(x,z)))return true;
+      return roads.get(x,z).some(xtra=>xtra.roadId!==s.roadId&&!xtra.walk&&d2(x,z,xtra)<(xtra.w/2+.39)**2&&(!s.grade||Math.max(xtra.g0||0,xtra.g1||0)>(roadRise(s,d)-2))&&Math.abs(s.ux*xtra.ux+s.uz*xtra.uz)<.965);
     };
     const laneY=ROAD+.0034;
     if(roadIsWideEnough(s)){
@@ -606,12 +946,12 @@ export function buildCity({scene,map,detail='auto'}={}){
         if(Math.abs(o)<.62&&!s.oneway)continue;
         for(let k=-(s.travel%9.7);k<s.l;k+=9.7)marking(Math.max(0,k),Math.min(s.l,k+3.2),o,.092,0xc7ccbc);
       }
-      if(s.bridge||s.w>10){
+      if(!s.grade&&(s.bridge||s.w>10)){
         for(let k=0;k<s.l;k+=3.3)for(const o of [-h+.30,h-.30])marking(k,Math.min(s.l,k+3.2997),o,.078,0xc6cdbf);
       }
     }
-    if(s.bridge||s.r.highway==='service'&&!s.r.name)continue;
-    const dist=raceDistance(...mid);
+    if(s.bridge||s.grade||s.r.highway==='service'&&!s.r.name)continue;
+    const dist=scenicDistance(...mid);
     for(const sign of [-1,1]){
       const w=s.w>=12?2.53:s.w>6?1.86:s.w>4.6?1.28:.77;
       for(let i=0,curbStep=dist<100?1.95:4.1;i<s.l;i+=curbStep){
@@ -619,7 +959,7 @@ export function buildCity({scene,map,detail='auto'}={}){
         if(d1-d0<.025)continue;
         const nearPt=world(s,d,sign*(h+.16),0), farPt=world(s,d,sign*(h+w),0);
         if(blocked(nearPt[0],nearPt[2],.16,s)||blocked(farPt[0],farPt[2],.13,s))continue;
-        if(inWater(farPt[0],farPt[2]))continue;
+        if(inWater(farPt[0],farPt[2])||wet&&inWater(nearPt[0],nearPt[2]))continue;
         const off=[sign*(h+.012),sign*(h+w)];
         const p=Math.min(...off),q=Math.max(...off),side=B('solid',...mid);
         ribbon(side,s,d0,d1,p,q,SIDE,col(pick(palette.sidewalk,'road'+s.roadId+':'+sign,4),.96+(i%13)*.002));
@@ -652,7 +992,7 @@ export function buildCity({scene,map,detail='auto'}={}){
     }
   }
   for(const {a,ss,r} of junctions){
-    if(!fullMode||inWater(...a)||raceDistance(...a)>145)continue;
+    if(!fullMode||inWater(...a)||scenicDistance(...a)>142)continue;
     let signals=0;
     for(const {s,end} of ss){
       if(s.w<6.4||s.l<r+3.65)continue;
@@ -678,12 +1018,54 @@ export function buildCity({scene,map,detail='auto'}={}){
       }
     }
   }
+  counts.parkPalms=0;
+  if(addedSouth)for(const b of greens){
+    if(b.extent.w<13||b.extent.d<13||b.extent.w*b.extent.d>110000)continue;
+    let placed=0;
+    for(let x=b.extent.minX+6;x<b.extent.maxX-6;x+=17.5)for(let z=b.extent.minZ+6;z<b.extent.maxZ-6;z+=17.5){
+      if(placed>=Math.min(38,Math.floor(Math.abs(area(b.p))/265))||scenicDistance(x,z)>125)continue;
+      const X=x+(rnd(b.seed,Math.round(x+z))-.5)*7,Z=z+(rnd(b.seed,Math.round(x+z+3))-.5)*7;
+      if(blocked(X,Z,2.23)||inBuilding(X,Z,1.5)||inWater(X,Z)||!inPoly(X,Z,b)||
+          propOcc.get(X,Z).some(q=>hypot(X-q[0],Z-q[1])<7.4)||
+          !inPoly(X-1.9,Z,b)||!inPoly(X+1.9,Z,b)||!inPoly(X,Z-1.9,b)||!inPoly(X,Z+1.9,b))continue;
+      const s=segment([X,Z],[X+1,Z]);
+      palm(B('props',X,Z),s,0,0,b.seed+'/'+Math.round(X)+'/'+Math.round(Z),false);
+      propOcc.insert(X-8,Z-8,X+8,Z+8,[X,Z]);
+      placed++;counts.parkPalms++;
+    }
+  }
+  counts.ornamentalVergeM2=0;
+  if(addedSouth&&fullMode){
+    const used=new Grid(15);
+    for(const s of segments){
+      const mid=mix2(s.a,s.b,.5),sd=scenicDistance(...mid);
+      if(s.l<27||s.w<8.5||s.w>22||s.bridge||s.grade||sd>105||s.walk)continue;
+      for(const sign of [-1,1]){
+        const depth=2.5+rnd('verge'+s.roadId,s.index+sign)*1.45,h=s.w*.5;
+        const o=[sign*(h+3.0),sign*(h+3.0+depth)],q0=Math.min(...o),q1=Math.max(...o);
+        const a=Math.min(5.8,s.l*.24),b=s.l-a;
+        for(let d=a;d<b-5;d+=10.1){
+          const e=Math.min(b,d+8.8),qc=(q0+q1)*.5,dd=(d+e)*.5,
+                center=world(s,dd,qc,0);
+          if(used.get(center[0],center[2]).some(p=>hypot(p[0]-center[0],p[1]-center[2])<8.2))continue;
+          const clear=(p)=>!inWater(p[0],p[2])&&!inBuilding(p[0],p[2],.85)&&!blocked(p[0],p[2],1.0)&&!nearJunction(p[0],p[2],1.25);
+          if(![center,world(s,d,q0,0),world(s,d,q1,0),world(s,e,q0,0),world(s,e,q1,0)].every(clear))continue;
+          used.insert(center[0]-12,center[2]-12,center[0]+12,center[2]+12,[center[0],center[2]]);
+          const Bk=B('land',...mid),shade=pick([0x879e79,0x8b9d82,0x8f9d73,0x809475],String(s.roadId),19);
+          ribbon(Bk,s,d,e,q0,q1,GR+.013,col(shade));
+          strip(Bk,s,d,e,.098,GR+.015,q1-.09,0xa4aa8d);
+          strip(Bk,s,d,e,.098,GR+.015,q0+.09,0xa4aa8d);
+          counts.ornamentalVergeM2+=Math.round((e-d)*depth);
+        }
+      }
+    }
+  }
   counts.quayM=0;
   // Interpretive promenade on the dry side of the actual bay/river edge. Not surveyed paths/fences.
   if(fullMode)for(const b of areas){
     if(b.extent.w<150||b.extent.d<120)continue;
     for(const s of outline(b.p)){
-      const mid=mix2(s.a,s.b,.5),dist=raceDistance(...mid);
+      const mid=mix2(s.a,s.b,.5),dist=scenicDistance(...mid);
       if(dist>265||s.l<1.7)continue;
       const eps=2.3, x0=world(s,s.l*.5,-eps,0);
       if(x0[0]<minX+2||x0[0]>maxX-2||x0[2]<minZ+2||x0[2]>maxZ-2)continue;
@@ -726,6 +1108,8 @@ export function buildCity({scene,map,detail='auto'}={}){
     if(!mats.has(b.kind))mats.set(b.kind,material(b.kind));
     const m=b.mesh(mats.get(b.kind));
     m.name='BV city '+b.key;
+    const tag=poi.get(b.key.split('/')[1]);
+    if(tag){m.userData.landmark=tag;landmarkMeshes.push(m);}
     m.castShadow=b.kind==='solid'||b.kind==='props';
     m.receiveShadow=b.kind!=='water';
     root.add(m);
@@ -733,7 +1117,7 @@ export function buildCity({scene,map,detail='auto'}={}){
     if(b.kind==='glass')counts.windowTriangles+=b.idx.length/3;
     counts.meshByKind[b.kind]=(counts.meshByKind[b.kind]||0)+1;
   }
-  counts.drawCallsUnculled=counts.meshes;
+  counts.drawCallsUnculled=counts.meshes;counts.landmarks=landmarks.length;
   // In the chase/low camera, cap occupancy past distance. Useful in dense downtown; no terrain or collision holes.
   function update(camera,distance=440){
     if(!camera?.position)return;
@@ -750,5 +1134,16 @@ export function buildCity({scene,map,detail='auto'}={}){
     for(const m of mats.values())m.dispose();
     root.removeFromParent();root.clear();
   }
-  return {root,counts,colliders,update,dispose};
+  function pickLandmark(raycaster){
+    if(!raycaster?.intersectObjects)return null;
+    const target=raycaster.intersectObjects(landmarkMeshes.filter(o=>o.visible),false)[0];
+    if(!target)return null;
+    // Use the small bounds pass of Three meshes. A click behind another façade must not select a hidden tower.
+    const blockers=root.children.filter(o=>o.visible&&!o.userData.landmark&&o.name.startsWith('BV city solid/'));
+    const obstruction=raycaster.intersectObjects(blockers,false)[0];
+    if(obstruction && obstruction.distance+.065<target.distance)return null;
+    return {...target.object.userData.landmark,distance:target.distance,point:target.point.toArray()};
+  }
+  scene.add(root);
+  return {root,counts,colliders,deckSurfaces,landmarks,pickLandmark,update,dispose};
 }

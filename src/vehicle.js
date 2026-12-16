@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {createPelagosDriving} from './pelagos-driving.js';
+import { buildRoadSurfaces } from './road-surfaces.js';
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const CAR_ROOT = 'Pelagos_R';
@@ -53,50 +55,17 @@ function destroyModel(object) {
 }
 function addCityColliders(world, descriptors) {
   for (const c of descriptors) {
-    const {x,z,hx,hz,yaw = 0} = c;
-    if (![x,z,hx,hz,yaw].every(Number.isFinite) || hx <= 0 || hz <= 0) continue;
+    const {x,z,hx,hz,yaw=0,pitch=0} = c;
+    if (![x,z,hx,hz,yaw,pitch].every(Number.isFinite) || hx <= 0 || hz <= 0) continue;
     const hh = Number.isFinite(c.hy) ? clamp(c.hy,.15,24) : 2.25;
     const q = new THREE.Quaternion().setFromAxisAngle(AXIS_Y, yaw);
+    if(pitch)q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),pitch));
     world.createCollider(RAPIER.ColliderDesc.cuboid(hx,hh,hz)
       .setTranslation(x,Number.isFinite(c.y) ? c.y : hh-.025,z)
       .setRotation(q)
       .setFriction(.55)
       .setRestitution(.04));
   }
-}
-
-function insidePolygon(x,z,points) {
-  let inside = false;
-  for (let i=0,j=points.length-1;i<points.length;j=i++) {
-    const a = points[i], b = points[j];
-    if ((a[1]>z)!==(b[1]>z) && x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]) inside = !inside;
-  }
-  return inside;
-}
-function courseLimits(map) {
-  const b = map?.bounds;
-  const bounds = b && [b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite) ? b : null;
-  const water = (map?.water ?? []).filter(p=>Array.isArray(p.points) && p.points.length>=3)
-    .map(p=>({...p,area:p.points.reduce((b,q)=>[
-      Math.min(b[0],q[0]),Math.min(b[1],q[1]),Math.max(b[2],q[0]),Math.max(b[3],q[1])
-    ],[Infinity,Infinity,-Infinity,-Infinity])}));
-  const bridges = (map?.roads ?? []).filter(r=>r.bridge && r.points?.length>1).flatMap(r=>r.points.slice(1)
-    .map((p,i)=>{
-      const a=r.points[i];
-      const dx=p[0]-a[0],dz=p[1]-a[1];
-      return {x:a[0],z:a[1],dx,dz,length:dx*dx+dz*dz,radius:(r.width??6)*.65};
-    }).filter(s=>s.length>.1));
-  return (x,z) => {
-    if (bounds && (x<bounds.minX-4 || x>bounds.maxX+4 || z<bounds.minZ-4 || z>bounds.maxZ+4)) return 'district edge';
-    const wet = water.some(p=>x>p.area[0]&&x<p.area[2]&&z>p.area[1]&&z<p.area[3] &&
-      insidePolygon(x,z,p.points) && !(p.holes??[]).some(q=>insidePolygon(x,z,q.points??q)));
-    if (!wet) return '';
-    const onBridge = bridges.some(s=>{
-      const u = clamp(((x-s.x)*s.dx+(z-s.z)*s.dz)/s.length,0,1);
-      return (x-s.x-u*s.dx)**2 + (z-s.z-u*s.dz)**2 < s.radius*s.radius;
-    });
-    return onBridge ? '' : 'shoreline';
-  };
 }
 
 function measurement(body, target) {
@@ -112,11 +81,21 @@ function measurement(body, target) {
  * brake and handbrake: 0..1. dt in seconds, bounded accumulator at 60 Hz.
  * Optional loadModel(url) is for offline tests; default uses standard GLTFLoader.
  */
-export async function createVehicle({scene,map,colliders=[],input={},loadModel} = {}) {
+export async function createVehicle({scene,map,colliders=[],deckSurfaces=[],input={},loadModel} = {}) {
   if (!scene?.isObject3D) throw new TypeError('createVehicle requires a Three.js scene');
   const origin = map?.spawn ?? {};
-  const spawn = {x:Number.isFinite(origin.x)?origin.x:0, z:Number.isFinite(origin.z)?origin.z:0, yaw:Number.isFinite(origin.yaw)?origin.yaw:0};
+  const spawn = {x:Number.isFinite(origin.x)?origin.x:0, z:Number.isFinite(origin.z)?origin.z:0,
+    y:origin.y, roadId:origin.roadId, yaw:Number.isFinite(origin.yaw)?origin.yaw:0};
+  const surfaces = buildRoadSurfaces(map,deckSurfaces);
+  const surfaceOrigin = surfaces.spawnSurface(spawn);
+  const spawnY = surfaceOrigin.y+.04;
   const spawnQ = new THREE.Quaternion().setFromAxisAngle(AXIS_Y,spawn.yaw);
+  if(surfaceOrigin.kind==='deck') {
+    const f=Math.sin(spawn.yaw)*.32,d=Math.cos(spawn.yaw)*.32;
+    const a=surfaces.deckAt(spawn.x-f,spawn.z-d,{targetY:surfaceOrigin.y})?.y??surfaceOrigin.y;
+    const b=surfaces.deckAt(spawn.x+f,spawn.z+d,{targetY:surfaceOrigin.y})?.y??surfaceOrigin.y;
+    spawnQ.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.atan2(b-a,.64)));
+  }
   const base = import.meta.env?.BASE_URL ?? '/';
   const url = base + CAR_FILE;
   await initPhysics();
@@ -142,21 +121,31 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
   const world = new RAPIER.World({x:0,y:-9.81,z:0});
   world.timestep = FIXED_DT;
   world.maxCcdSubsteps = 2;
-  const ground = world.createCollider(RAPIER.ColliderDesc.cuboid(10240,.15,10240)
-    .setTranslation(0,-.15,0).setFriction(.88).setRestitution(.02));
+  const colliderDesc = mesh => RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,
+    RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES|RAPIER.TriMeshFlags.DELETE_DEGENERATE_TRIANGLES|RAPIER.TriMeshFlags.DELETE_DUPLICATE_TRIANGLES)
+    .setFriction(.88).setRestitution(.02);
+  const ground = surfaces.land.indices.length?world.createCollider(colliderDesc(surfaces.land)):null;
+  const deck = surfaces.deck.indices.length?world.createCollider(colliderDesc(surfaces.deck)):null;
+  const groundHandle=ground?.handle,deckHandle=deck?.handle;
   addCityColliders(world,colliders);
-  const mapLimit = courseLimits(map);
+  function mapLimit(x,y,z) {
+    if (!surfaces.inBounds(x,z)) return 'district edge';
+    if (!surfaces.wet(x,z)) return '';
+    // The shoreline exemption requires a deck within the vertical wheel envelope,
+    // never just a nearby OSM centreline or a deck above/below the active crossing.
+    return surfaces.deckAt(x,z,{minY:y-.78,maxY:y+.325,targetY:y}) ? '' : 'shoreline';
+  }
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
-    .setTranslation(spawn.x,.04,spawn.z)
+    .setTranslation(spawn.x,spawnY,spawn.z)
     .setRotation(spawnQ)
     .setCcdEnabled(true)
     .setCanSleep(false)
-    .setAngularDamping(1.25)
-    .setLinearDamping(.061));
+    .setAngularDamping(.84)
+    .setLinearDamping(.035));
   world.createCollider(RAPIER.ColliderDesc.cuboid(.67,.14,1.76)
     .setTranslation(0,.404,0).setMass(VEHICLE_MASS_KG).setFriction(.46).setRestitution(.12),body);
-  // A tyre ray hits the road, never the car itself or a vertical facade.
-  const driveable = c => c.handle === ground.handle;
+  // No generic ground plane over water, and no tyre suspension on rails or walls.
+  const driveable = c => c.handle===groundHandle||c.handle===deckHandle;
   function newController() {
     const c = world.createVehicleController(body);
     c.indexUpAxis = 1;
@@ -164,29 +153,33 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
     c.setIndexForwardAxis = 2;
     wheels.forEach((w,i) => {
       c.addWheel({x:w.origin.x,y:w.origin.y+REST,z:w.origin.z},{x:0,y:-1,z:0},{x:-1,y:0,z:0},REST,w.radius);
-      c.setWheelSuspensionStiffness(i,w.front ? 30 : 32);
+      c.setWheelSuspensionStiffness(i,w.front ? 26.7 : 28.7);
       c.setWheelSuspensionCompression(i,4.6);
       c.setWheelSuspensionRelaxation(i,4.8);
       c.setWheelMaxSuspensionTravel(i,.108);
       c.setWheelMaxSuspensionForce(i,10500);
-      c.setWheelFrictionSlip(i,w.front ? 1.85 : 2.06);
-      c.setWheelSideFrictionStiffness(i,w.front ? 1.23 : 1.30);
+      // The controller is suspension-only. Custom tyres consume its real loads.
+      c.setWheelFrictionSlip(i,0);
+      c.setWheelSideFrictionStiffness(i,0);
+      c.setWheelEngineForce(i,0);
+      c.setWheelBrake(i,0);
     });
     return c;
   }
   let vc = newController();
+  const driving=createPelagosDriving(wheels,FIXED_DT);
   const previous = {p:new THREE.Vector3(),q:new THREE.Quaternion()};
   const next = {p:new THREE.Vector3(),q:new THREE.Quaternion()};
   const position = new THREE.Vector3(), quaternion = new THREE.Quaternion();
   const forward = new THREE.Vector3(0,0,1), heading = new THREE.Quaternion();
   const v = new THREE.Vector3(), dir = new THREE.Vector3(), up = new THREE.Vector3(), corrective = new THREE.Vector3();
   const cameraOrigin = new THREE.Vector3(), cameraOffset = new THREE.Vector3();
-  const cameraCollision = colliders.length ? c=>c.handle!==ground.handle : null;
+  const cameraCollision = colliders.length||deck ? c=>c.handle!==groundHandle : null;
   const makeAnchor = () => ({position:new THREE.Vector3(),target:new THREE.Vector3()});
   const chase = makeAnchor(), hood = makeAnchor(), cockpit = makeAnchor();
   const cameraAnchors = {chase,hood,cockpit,interior:cockpit,incar:cockpit};
   let leftOver = 0, pedals = 0, steering = 0, service = 0, braking = 0,
-      sign = 1, signedSpeed = 0, speedMps = 0, yaw = spawn.yaw, contacts = 0,
+      sign = 1, signedSpeed = 0, speedMps = 0, yaw = spawn.yaw, contacts = 0, deckContacts = 0,
       disposed = false, stalled = 0, resets = 0, limitClock = 0, resetReason = '';
   const controls = {throttle:0,brake:0,steer:0,handbrake:0};
 
@@ -218,11 +211,18 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
       const length = vc.wheelSuspensionLength(i) ?? REST;
       w.susp.position.y = w.origin.y + clamp(REST-length,-.105,.105);
       w.steer.rotation.y = w.front ? (vc.wheelSteering(i) ?? 0) : 0;
-      w.wheel.rotation.x = (vc.wheelRotation(i) ?? 0) % (2*Math.PI);
+      w.wheel.rotation.x = driving.rotation(i);
     }
     for (const m of rearMaterials) m.emissiveIntensity = rearLightBase.get(m) * (.76 + 1.95*braking);
   }
 
+  function updateContacts() {
+    contacts=0;deckContacts=0;
+    for(let i=0;i<wheels.length;i++)if(vc.wheelIsInContact(i)){
+      contacts++;
+      if(deck&&vc.wheelGroundObject(i)?.handle===deckHandle)deckContacts++;
+    }
+  }
   function solveStep() {
     previous.p.copy(next.p); previous.q.copy(next.q);
     const velocity = body.linvel();
@@ -237,7 +237,9 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
     pedals = smooth(pedals,pedal,pedal > pedals ? 6 : 15);
     service = smooth(service,Math.max(controls.brake,flipAtSpeed ? Math.abs(controls.throttle)*.88 : 0),13);
     braking = Math.max(service,.62*controls.handbrake);
-    const maxSteer = .100 + .46 / (1 + (lateralSpeed / 11.5)**1.5);
+    // Driver retains countersteer authority when the chassis is already slipping.
+    const steerRoom = clamp((Math.abs(driving.sideslip())-.10)/.32,0,1)*.37;
+    const maxSteer = Math.min(.69,.105 + .49 / (1 + (lateralSpeed / 11.9)**1.53) + steerRoom);
     // The mesh right side is local -X. Ackermann differential tightens the inside tyre.
     steering = smooth(steering,-controls.steer * maxSteer, controls.steer ? 8.7 : 12);
     const turn = Math.abs(steering);
@@ -251,34 +253,22 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
     }
     vc.setWheelSteering(0,left);
     vc.setWheelSteering(1,right);
-    const speedLimit = sign > 0 ? 40 : 10.1;
-    const normSpeed = Math.abs(pitchSpeed)/speedLimit;
-    const torque = (sign>0 ? 3550 : 1900) * clamp(1-normSpeed*normSpeed,.0,1)
-      * pedals * sign * (1-.95*controls.handbrake);
-    // API brake unit is impulse per wheel per fixed step, not a body force.
-    const coast = pedals < .12 ? 1.25 : .16;
-    const parked = controls.throttle===0&&lateralSpeed<.43 ? 4.2 : 0;
-    for (let i=0;i<4;i++) {
-      const rear = i>=2;
-      vc.setWheelEngineForce(i, rear && !flipAtSpeed && controls.brake<.03 && service<.12 && controls.handbrake<.05 && pedals>.007 ? torque : 0);
-      vc.setWheelBrake(i, coast + parked + (rear ? 35 : 54)*service + (rear ? 118*controls.handbrake : 0));
-      if (rear) {
-        vc.setWheelSideFrictionStiffness(i, 1.30 - controls.handbrake*.72);
-        vc.setWheelFrictionSlip(i,2.06 - controls.handbrake*.75);
-      }
-    }
+    const parked=controls.throttle===0&&lateralSpeed<.28;
+    const drive=!flipAtSpeed&&controls.brake<.03&&service<.11;
     // Modest drag and upright compliance are physical forces, not teleport assists.
     // Half-axle spring stabilisation only while the tyres have road contact.
     body.resetForces(false); body.resetTorques(false);
-    body.addForce({x:-.43*lateralSpeed*velocity.x,y:0,z:-.43*lateralSpeed*velocity.z},false);
+    body.addForce({x:-.37*lateralSpeed*velocity.x,y:0,z:-.37*lateralSpeed*velocity.z},false);
     if (contacts>=2) {
       up.set(0,1,0).applyQuaternion(next.q);
-      corrective.crossVectors(up,AXIS_Y).multiplyScalar(3700);
+      corrective.crossVectors(up,AXIS_Y).multiplyScalar(2850);
       body.addTorque(corrective,false);
     }
     vc.updateVehicle(FIXED_DT,undefined,undefined,driveable);
+    driving.step(vc,body,{pedals,sign,service,braking,drive,parked,handbrake:controls.handbrake,
+      velocity:body.linvel(),rotation:next.q});
     world.step();
-    contacts = wheels.reduce((sum,w,i) => sum+Number(vc.wheelIsInContact(i)),0);
+    updateContacts();
     measurement(body,next);
     const vel = body.linvel();
     dir.set(0,0,1).applyQuaternion(next.q);
@@ -286,7 +276,7 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
     speedMps = Math.hypot(vel.x,vel.z);
     up.set(0,1,0).applyQuaternion(next.q);
     stalled = up.y<.28 && speedMps<3 ? stalled+FIXED_DT : 0;
-    const limit = mapLimit(next.p.x,next.p.z);
+    const limit = mapLimit(next.p.x,next.p.y,next.p.z);
     limitClock = limit ? limitClock+FIXED_DT : 0;
     if (next.p.y < -3 || stalled>1.85 || limitClock>.27) {
       reset(limit || 'vehicle recovery');
@@ -299,22 +289,25 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
     if (disposed) return;
     resets++; resetReason=reason; limitClock=0;
     leftOver=0;pedals=0;steering=0;service=0;braking=0;sign=1;
-    signedSpeed=0;speedMps=0;contacts=0;stalled=0;
+    signedSpeed=0;speedMps=0;contacts=0;deckContacts=0;stalled=0;
     body.resetForces(true);body.resetTorques(true);
-    body.setTranslation({x:spawn.x,y:.04,z:spawn.z},true);
+    body.setTranslation({x:spawn.x,y:spawnY,z:spawn.z},true);
     body.setRotation(spawnQ,true);
     body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
     world.propagateModifiedBodyPositionsToColliders();
     world.removeVehicleController(vc);
     vc = newController();
+    driving.reset();
     // Set the body onto its springs before the player can steer or power away.
+    for(let i=0;i<wheels.length;i++)vc.setWheelBrake(i,45);
     for (let i=0;i<27;i++) {
       vc.updateVehicle(FIXED_DT,undefined,undefined,driveable);
       world.step();
     }
-    contacts = wheels.reduce((sum,w,i) => sum+Number(vc.wheelIsInContact(i)),0);
+    updateContacts();
     measurement(body,next);
     previous.p.copy(next.p); previous.q.copy(next.q);
+    driving.settle(vc);
     refreshPose(1);
   }
   function update(dt) {
@@ -339,8 +332,10 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
       asset:'Pelagos R', assetVersion:'3.0.0-rc1', ready:!disposed,
       x:position.x, y:position.y, z:position.z, yaw, position:{x:position.x,y:position.y,z:position.z},
       speedKmh,signedSpeedKmh,speedMps, speed:speedKmh,gear,
-      contacts, wheelContacts:contacts, grounded:contacts>=2, mph:speedKmh*.621371,
+      contacts, wheelContacts:contacts, deckContacts, surface:!contacts?'air':deckContacts>=2?'deck':'land',
+      grounded:contacts>=2, mph:speedKmh*.621371,
       inputs:{...controls}, steeringRad:steering, braking, resets, resetReason,
+      ...driving.snapshot(sign),
     };
   }
   function dispose() {
@@ -353,6 +348,9 @@ export async function createVehicle({scene,map,colliders=[],input={},loadModel} 
   reset();
   resets=0;resetReason='';
   scene.add(model);
-  return {position,quaternion,forward,cameraAnchors,root,update,reset,snapshot,dispose};
+  const surfaceInfo = Object.freeze({landTriangles:surfaces.land.indices.length/3,deckTriangles:surfaces.deckCount,
+    spawnSurface:surfaceOrigin.kind,spawnHeightM:surfaceOrigin.y});
+  return {position,quaternion,forward,cameraAnchors,root,surfaceInfo,update,reset,snapshot,dispose};
 }
+
 

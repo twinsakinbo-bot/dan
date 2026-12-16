@@ -14,3 +14,10 @@ including when redistributing these spatial data independently of the game.
 
 The scene depicts a bounded downtown extract, not all of Miami. No tile,
 satellite-photo, proprietary model, GPS request or live geo service is included.
+
+Separate v0.2 candidate:
+miami-v02.json is the machine-readable Downtown + Brickell ODbL derivative.
+See miami-v02.proof.json, source/brickell-acquisition.json and docs/BRICKELL-V02-MAP.md.
+The NOAA OCM public LiDAR-derived samples and game normalization are separately
+identified in source/brickell-lidar-2021-samples.json and the v0.2 source notes.
+Landmark cards contain separately sourced factual notes, not photographic assets.

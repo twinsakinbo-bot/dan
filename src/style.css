@@ -141,3 +141,41 @@ kbd{font:700 13px Arial;text-align:right;color:var(--water)}
 @media(max-width:365px){.choices button{padding:0 12px;gap:6px}.options button{padding:0 12px}}
 @media(max-width:350px){.choices button{padding:0 9px;font-size:13px}#mode{font-size:9px}#leftTop .slats{display:none}}
 
+
+/* Parked city guide. Actual landmark surfaces remain pickable under the overlays. */
+.map-panel{pointer-events:auto}
+#landmark-open{align-self:flex-start;padding:0 10px;gap:7px;min-height:44px;background:#0b2633ed;border-color:#85c8d585;color:#f3faff;font-size:11px}
+#landmark-open svg{width:17px;height:17px;color:var(--water)}
+.landmark-pins{position:fixed;inset:0;pointer-events:none}
+.landmark-pin{position:absolute;transform:translate(-50%,-50%);min-height:44px;padding:0 10px;max-width:min(165px,46vw);line-height:1.15;white-space:normal;gap:6px;background:#0b2636f2;color:#efffff;border:1px solid #82d9e2a0;font-size:12px;pointer-events:auto;box-shadow:0 5px 18px #030e16a0}
+.landmark-pin::before{content:"";flex:none;width:7px;height:7px;transform:rotate(45deg);background:var(--water)}
+.landmark-pin:active{transform:translate(-50%,-50%) scale(.97)}
+#landmark-card{margin:auto;color:#f7fffe;background:linear-gradient(160deg,#142d39,#091b25 70%);border:1px solid #83c4d25e;border-radius:15px;width:min(412px,calc(100vw - 28px));max-height:min(600px,calc(100dvh - 36px));padding:19px 20px 21px;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;box-shadow:0 22px 90px #06151db8}
+#landmark-card::backdrop{background:#06192371}
+.landmark-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.landmark-head .subline{color:var(--water);font-size:10px;letter-spacing:.16em;gap:8px}
+.landmark-head .slats{width:19px;height:12px}
+#landmark-close{font-size:26px;margin:-7px -7px 0 0;background:#162f3e;line-height:1}
+#landmark-title{font-size:clamp(23px,5.8vw,29px);line-height:1.08;margin:7px 0 11px;color:#fff;overflow-wrap:anywhere}
+#landmark-title:focus{outline:0}
+#landmark-description{font:500 14px/1.55 Arial;color:#eff8ff}
+#landmark-note{margin-top:12px;font:500 12px/1.45 Arial;color:#c0d5de}
+#landmark-sources{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:7px 0 0;font-size:13px}
+#landmark-sources a{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--water);text-underline-offset:3px;white-space:nowrap}
+#landmark-facts,#landmark-list{list-style:none;padding:0}
+#landmark-facts{display:flex;flex-wrap:wrap;gap:6px;margin:11px 0 0}
+#landmark-facts li{background:#1e4050;border:1px solid #81c9cb45;border-radius:6px;padding:5px 7px;font-size:12px;color:#e3f8fa}
+#landmark-list{display:grid;gap:6px;margin:14px 0 0}
+#landmark-list button{width:100%;display:flex;justify-content:space-between;min-height:46px;text-align:left;padding:8px 11px;font-size:13px;color:#f7fcff;background:#193644;white-space:normal;line-height:1.15}
+#landmark-list small{font-size:10px;letter-spacing:.035em;color:var(--water);flex:none}
+#landmark-browse{background:#193644;justify-content:center;padding:0 10px;gap:8px;margin-top:6px;font-size:12px}
+@media(max-width:420px){#landmark-card{padding:17px 17px 18px}#landmark-open{font-size:10px;padding:0 8px;gap:5px}}
+/* The scene and driving buttons keep exclusive gestures; the native guide can scroll. */
+html,body{touch-action:auto}
+#world{touch-action:none}
+#landmark-list button,#landmark-close,#landmark-browse{touch-action:pan-y}
+
+#driveReadout{display:flex;justify-content:space-between;gap:6px;font-size:10px;letter-spacing:.08em;margin-top:7px;text-transform:uppercase;color:#deeeee}
+#driveReadout span:first-child{color:#ddff42}
+#sound{font-weight:700;padding:0 10px;min-height:36px;font-size:11px;margin-top:10px;margin-right:7px}
+@media(pointer:coarse),(max-width:740px){#driveReadout{font-size:9px;gap:4px}}

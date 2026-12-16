@@ -1,17 +1,15 @@
-# Biscayne Velocity: First Drive
+# Biscayne Velocity: Brickell Test Drive
 
-An original browser racing game with a playable Downtown Miami waterfront district. Drive the Pelagos R in free drive, run a 13-checkpoint Bayfront Circuit, and stop to talk with two pedestrians or inspect named buildings from outside.
+Private-hosted comparison build. Its playable world extends Downtown Miami across Brickell Avenue Bridge and preserves the original 13-checkpoint Bayfront Circuit. Includes new Pelagos throttle, tire forces, slip-driven drift smoke and skid marks, and optional synthesized engine audio.
 
 ## Run
-Use Node.js 24 and npm. Run `npm ci` then `npm run dev`. To check the deployable static build, run `npm run build` then `npm run preview`.
+With Node.js 24, run `npm ci` and `npm run dev`. Use `npm run build` followed by `npm run preview` for the static release.
 
-- Drive: WASD or arrow keys. Space is the handbrake.
-- Interact: E. Time trial: T. Camera: C. Reset: R. Pause: Escape.
-- Touch controls are visible on supported pointer devices. WebGL2 required. Desktop hardware acceleration recommended.
+- WASD or arrow keys to drive. Tap Space to use the handbrake; countersteer to catch the slide.
+- E for a nearby interaction, L to browse landmark details while stopped, T for the time trial, C to switch camera, R to reset.
+- Touch controls on compact devices. WebGL2 required. This test uses a GPU-friendly city setting on mobile or software rendering.
 
-## Coverage and credits
-The map is one part of Downtown Miami; it is not a full reconstruction. It uses real OpenStreetMap street alignments and 422 building footprints, with original game façades and some approximate heights. Landmark cards are exterior interactions, not fully enterable interiors, and the service bay is fictional.
+## Limits and sources
+The city is not a full Miami reconstruction. The extension adds 177 building footprints and 25 named streets. Freedom Tower and Panorama Tower are recognizable exterior interpretations, not exact interiors. The bridge uses NOAA LiDAR deck samples with normalized heights and estimated ramp joins. No fuel/refuel simulation, full traffic AI, multiplayer or new retail services. The NPC prototypes and user-provided videos are not included.
 
-[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The map database and derivatives in `public/data/` are offered under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See [map data and reproduction notes](docs/MIAMI-MAP.md). The original game code and game art are not covered by that data license. Upstream asset notices are under `public/assets`; no proprietary reference video or images are included.
-
-First Drive is a local single-player prototype. It does not include a full-city map, traffic AI, multiplayer, or exact building interiors. No login, analytics, external tile APIs, or runtime paid services are required.
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The map data in `public/data/` are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); see [the data notes](docs/BRICKELL-V02-MAP.md). Original game art and code are not covered by the map data license. Upstream asset credits are bundled.

@@ -5,9 +5,14 @@ import {buildCity} from './city.js';
 import {createVehicle} from './vehicle.js';
 import {createInteractions} from './interactions.js';
 import {createRace} from './race.js';
+import {createDriveFeedback} from './drive-feedback.js';
 
 const $=id=>document.getElementById(id);
 const world=$('world'), pause=$('pause'), notice=$('feedback'), prompt=$('use'), message=$('message');
+const landmarkCard=$('landmark-card'), landmarkOpen=$('landmark-open'), landmarkPins=$('landmark-pins');
+const landmarkRay=new THREE.Raycaster(), landmarkPointer=new THREE.Vector2(), landmarkPoint=new THREE.Vector3();
+let landmarkRecords=new Map(), landmarkSelected=null, landmarkRestore=null, landmarkPress=null, landmarkTick=-1;
+const landmarkPinNodes=new Map();
 const input={throttle:0,steer:0,handbrake:0,brake:0},held=new Set(),touch=new Map();
 const views=['chase','hood','cockpit'], reduced=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve()));
@@ -16,20 +21,29 @@ const compact=()=>innerWidth<740||matchMedia('(pointer:coarse)').matches;
 const fmt=n=>[Math.floor(n/60),Math.floor(n%60),Math.floor(100*n)%100].map(v=>String(v).padStart(2,'0')).join(':').replace(/:(\d\d)$/,'.$1');
 const state=()=>document.body.dataset.state;
 let softwareGL=false;
-let scene,camera,renderer,sun,city,car,race,map,people,env,blob,sky,cityMap,view=0,ready=false,
+let scene,camera,renderer,sun,city,car,race,map,people,env,blob,sky,cityMap,view=0,ready=false,fx,
     lastFrame=0,toastFor=0,dialogFor=0,lastMap=-10,fitScale=1,perf=0,totalFrames=0,quality=1,
     bootError=null,switched=true,preloaded=false;
 const aim=new THREE.Vector3(), temp=new THREE.Vector3();
 function snapshot(){
   const v=car?.snapshot()||null, r=race?.snapshot()||null, i=people?.snapshot?.()??null;
-  return {version:'0.1.1-downtown',ready,state:state(),paused:state()==='paused',error:bootError,
+  return {version:'0.2.0-biscayne',ready,state:state(),paused:state()==='paused',error:bootError,
     position:v?.position??null,speedKmh:v?.speedKmh??0,mode:r?.mode??'free',race:r,
     camera:views[view],gear:v?.gear??'N',contacts:v?.contacts??0,vehicle:v,interaction:i,interactions:i,
     prompt:prompt.hidden?'':prompt.textContent,dialog:message.hidden?null:{title:$('dialog-title').textContent,text:$('dialog-text').textContent},
-    city:city?.counts,frame:totalFrames};
+    landmark:landmarkCard.open?{selected:landmarkSelected?.id??null,title:$('landmark-title').textContent}:null,
+    visibleLandmarks:landmarkPins.hidden?[]:[...landmarkPinNodes].filter(([,b])=>!b.hidden).map(([id,b])=>({id,x:parseFloat(b.style.left),y:parseFloat(b.style.top)})),
+    city:city?.counts,frame:totalFrames,drivingFeedback:fx?.snapshot()};
 }
 Object.defineProperty(window,'__BV',{value:Object.freeze({snapshot:()=>structuredClone(snapshot())})});
-function ui(s){document.body.dataset.state=s;$('hud').hidden=s!=='driving';}
+function ui(s){
+  document.body.dataset.state=s;$('hud').hidden=s!=='driving';
+  fx?.audio.setActive(s==='driving'&&!landmarkCard.open);
+  if(s!=='driving'){
+    landmarkPins.hidden=true;landmarkPress=null;
+    if(landmarkCard.open)landmarkCard.close();
+  }
+}
 function error(e){
   console.error(e);ready=false;bootError=e?.message||String(e);
   ui('error');$('load').textContent=bootError;$('retry').hidden=false;
@@ -156,13 +170,145 @@ function updateRadar(info,r){
   }
   $('street').textContent=name;
 }
+// Geometry picking stays strictly on the playable map. Source links never trigger
+// background fetches; opening one is an explicit user action.
+const factHosts=new Set(['freedomtower.mdc.edu','www.panoramatower.com','www.skyscrapercenter.com','arquitectonica.com','www.arquitectonica.com']);
+function trustedFactLink(value){
+  try{const u=new URL(value);return u.protocol==='https:'&&factHosts.has(u.hostname)&&!u.username&&!u.password?u.href:null;}
+  catch{return null;}
+}
+function parkForLandmark(v=car?.snapshot(),r=race?.snapshot()){
+  return ready&&state()==='driving'&&!pause.open&&message.hidden&&r?.mode==='free'
+    &&Number.isFinite(v?.speedKmh)&&Math.abs(v.speedKmh)<2.4&&!held.size&&!touch.size;
+}
+function initLandmarks(){
+  const photoAbsent=new Map((map.landmarks||[]).map(q=>[q.buildingId,q]));
+  for(const o of city.landmarks||[]){
+    const q=photoAbsent.get(o.osmId);
+    landmarkRecords.set(o.id,{...o,title:q?.title||o.name,description:q?.description||o.description,source:q?.sourceUrl||o.reference,
+      architectural:q?.heightArchitecturalM,tip:q?.heightTipM,floors:q?.floorCount,heightSource:q?.heightSourceUrl,rendered:true});
+  }
+  // The index can describe verified sites even when their facade is still generic.
+  for(const q of map.landmarks||[]){
+    if(!landmarkRecords.has(q.id))landmarkRecords.set(q.id,{id:q.id,title:q.title,district:'Brickell',description:q.description,
+      source:q.sourceUrl,architectural:q.heightArchitecturalM,tip:q.heightTipM,floors:q.floorCount,heightSource:q.heightSourceUrl,rendered:false});
+  }
+  for(const o of landmarkRecords.values()){
+    const li=document.createElement('li'), button=document.createElement('button'), district=document.createElement('small');
+    district.textContent=o.district;
+    button.type='button';button.dataset.landmarkId=o.id;
+    button.append(document.createTextNode(o.title),district);
+    button.addEventListener('click',()=>{showLandmark(o);$('landmark-title').focus({preventScroll:true});});
+    li.append(button);$('landmark-list').append(li);
+    if(!o.rendered)continue;
+    const pin=document.createElement('button');
+    pin.type='button';pin.className='landmark-pin';pin.textContent=o.title;
+    pin.setAttribute('aria-label','Read about '+o.title);
+    pin.dataset.onscreenLandmark=o.id;pin.hidden=true;
+    pin.addEventListener('click',()=>openLandmark(o,pin));
+    landmarkPins.append(pin);landmarkPinNodes.set(o.id,pin);
+  }
+}
+function showLandmark(o){
+  landmarkSelected=o||null;
+  $('landmark-title').textContent=o?.title||'Miami landmarks';
+  $('landmark-kicker').textContent=o?.district?'Landmark · '+o.district:'City guide';
+  $('landmark-description').textContent=o?.description||'Choose a building to read its story, or tap a visible tower once you close this guide.';
+  $('landmark-note').textContent=o
+    ?'Real-world facts. The game shows a simplified exterior only, not a replica or visitor entrance.'
+    :'OpenStreetMap footprints with original game scenery. No building access.';
+  const facts=$('landmark-facts');facts.replaceChildren();
+  for(const [value,unit] of [[o?.architectural,'m architectural height'],[o?.tip,'m to the tip'],[o?.floors,'floors']]){
+    if(!Number.isFinite(value)||value<=0)continue;
+    const item=document.createElement('li');item.textContent=value+' '+unit;facts.append(item);
+  }
+  facts.hidden=!facts.childElementCount;
+  let linkCount=0;
+  for(const [id,dst] of [['landmark-source',o?.source],['landmark-height-source',o?.heightSource]]){
+    const l=$(id),href=trustedFactLink(dst);l.hidden=!href;
+    if(href){l.href=href;linkCount++;}else l.removeAttribute('href');
+  }
+  $('landmark-sources').hidden=!linkCount;
+  $('landmark-browse').hidden=!o;$('landmark-list').hidden=!!o;
+}
+function openLandmark(o=null,source=null){
+  if(landmarkCard.open||!landmarkRecords.size||!parkForLandmark())return;
+  landmarkRestore=source||document.activeElement;
+  landmarkPress=null;clearInput();showLandmark(o);
+  fx?.audio.setActive(false);
+  landmarkCard.showModal();
+}
+$('landmark-close').onclick=()=>landmarkCard.close();
+$('landmark-browse').onclick=()=>{showLandmark(null);$('landmark-list').querySelector('button')?.focus();};
+landmarkOpen.onclick=()=>openLandmark(null,landmarkOpen);
+landmarkCard.addEventListener('close',()=>{
+  landmarkSelected=null;lastFrame=performance.now();landmarkTick=-1;
+  fx?.audio.setActive(state()==='driving');
+  const restore=landmarkRestore;landmarkRestore=null;
+  if(state()==='driving')((restore instanceof HTMLElement&&!restore.hidden&&restore.getClientRects().length)?restore:world).focus({preventScroll:true});
+});
+function landmarkAt(clientX,clientY,checkCar=false){
+  if(!city?.pickLandmark||!camera)return null;
+  const v=world.getBoundingClientRect();
+  if(clientX<v.left||clientX>v.right||clientY<v.top||clientY>v.bottom)return null;
+  landmarkPointer.set((clientX-v.left)/v.width*2-1,1-(clientY-v.top)/v.height*2);
+  camera.updateMatrixWorld();
+  landmarkRay.setFromCamera(landmarkPointer,camera);
+  const hit=city.pickLandmark(landmarkRay);
+  if(!hit)return null;
+  if(checkCar&&car?.root&&landmarkRay.intersectObject(car.root,true).some(h=>h.distance+.05<hit.distance&&!h.object.material?.transparent))return null;
+  return landmarkRecords.get(hit.id)||null;
+}
+function updateLandmarkPins(v,r){
+  const can=parkForLandmark(v,r)&&landmarkRecords.size>0;
+  landmarkOpen.hidden=!can;landmarkPins.hidden=!can;
+  if(!can){landmarkTick=-1;return;}
+  // At most two authored landmark groups, sampled a few times a second while stopped.
+  if(clock.elapsedTime-landmarkTick<.32)return;
+  landmarkTick=clock.elapsedTime;
+  const rect=world.getBoundingClientRect();let used=[];
+  camera.updateMatrixWorld();
+  for(const [id,pin] of landmarkPinNodes){
+    const o=landmarkRecords.get(id);let placed=false;
+    for(const y of [.78,.59,.88]){
+      landmarkPoint.set(o.x,o.heightM*y,o.z).project(camera);
+      const x=rect.left+(landmarkPoint.x+1)*.5*rect.width, sy=rect.top+(1-landmarkPoint.y)*.5*rect.height;
+      if(landmarkPoint.z<=0||landmarkPoint.z>=1||x<88||x>innerWidth-88||sy<124||sy>innerHeight-148
+          ||used.some(([a,b])=>Math.abs(a-x)<137&&Math.abs(b-sy)<50))continue;
+      if(landmarkAt(x,sy)?.id!==id)continue;
+      pin.style.left=x+'px';pin.style.top=sy+'px';used.push([x,sy]);placed=true;break;
+    }
+    pin.hidden=!placed;
+  }
+}
+world.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0||!parkForLandmark()||landmarkCard.open)return;
+  landmarkPress={id:e.pointerId,x:e.clientX,y:e.clientY,start:performance.now(),slop:e.pointerType==='touch'?11:7};
+});
+window.addEventListener('pointerdown',e=>{
+  if(landmarkPress&&e.pointerId!==landmarkPress.id)landmarkPress=null;
+},true);
+window.addEventListener('pointermove',e=>{
+  const p=landmarkPress;
+  if(p&&e.pointerId===p.id&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>p.slop)landmarkPress=null;
+},{passive:true});
+window.addEventListener('pointercancel',e=>{if(landmarkPress?.id===e.pointerId)landmarkPress=null;},{passive:true});
+window.addEventListener('pointerup',e=>{
+  const p=landmarkPress;
+  if(!p||p.id!==e.pointerId)return;
+  landmarkPress=null;
+  if(e.target!==world||Math.hypot(e.clientX-p.x,e.clientY-p.y)>p.slop||performance.now()-p.start>540||!parkForLandmark())return;
+  const hit=landmarkAt(e.clientX,e.clientY,true);
+  if(hit)openLandmark(hit,world);
+});
 function toast(text,seconds=1.35){
   notice.textContent=text;notice.hidden=false;toastFor=seconds;
 }
 function dismiss(){message.hidden=true;dialogFor=0;}
 function updateHud(dt,v,r){
-  $('speed').value=Math.round(v.speedKmh);$('gear').textContent=v.gear;
-  $('power').style.width=Math.min(100,v.speedKmh*.6)+'%';
+  $('speed').value=Math.round(v.speedKmh);$('gear').textContent=v.gear==='D'?v.driveGear:v.gear;
+  $('power').style.width=Math.round(100*v.throttle)+'%';
+  $('rpm').textContent=Math.round(v.rpm/100)*100;
   const timed=r.mode==='running';
   $('mode').textContent=timed?'Time trial':'Free drive';$('tLabel').textContent=timed?'Free drive':'Time trial';
   $('trialInfo').hidden=$('guide').hidden=!timed;
@@ -179,6 +325,7 @@ function updateHud(dt,v,r){
   const label=!timed&&v.speedKmh<12&&message.hidden?people.prompt():'';
   prompt.hidden=!label;if(label)prompt.textContent=label;
   if(clock.elapsedTime-lastMap>.095){updateRadar(v,r);lastMap=clock.elapsedTime;}
+  updateLandmarkPins(v,r);
 }
 function clearInput(){
   held.clear();touch.clear();for(const btn of document.querySelectorAll('[data-drive]'))btn.classList.remove('pressed');
@@ -193,6 +340,7 @@ function sample(){
 }
 function start(timed){
   if(!ready)return;
+  fx.audio.unlock();
   if(pause.open)pause.close();
   clearInput();dismiss();car.reset();switched=true;lastMap=-10;notice.hidden=true;
   if(race.snapshot().mode!=='free')race.interact();
@@ -215,7 +363,8 @@ function resume(){
   pause.close();ui('driving');lastFrame=performance.now();world.focus({preventScroll:true});
 }
 function action(name){
-  if(!ready)return;
+  if(!ready||landmarkCard.open)return;
+  if(name==='landmarks'){openLandmark();return;}
   if(name==='pause'){state()==='paused'?resume():showPause();return;}
   if(state()!=='driving')return;
   if(name==='trial'){
@@ -238,6 +387,7 @@ $('start').onclick=()=>start(false);$('trial').onclick=()=>start(true);
 $('resume').onclick=resume;$('switch').onclick=()=>start(race.snapshot().mode==='free');
 $('menu').onclick=()=>{pause.close();car.reset();if(race.snapshot().mode!=='free')race.interact();view=0;ui('menu');switched=true;};
 $('dismiss').onclick=dismiss;
+$('sound').onclick=()=>{fx.audio.unlock();const m=fx.audio.setMuted(!fx.audio.muted());$('sound').setAttribute('aria-pressed',String(m));$('sound').textContent=m?'Sound off':'Sound on';};
 pause.addEventListener('cancel',e=>{e.preventDefault();resume();});
 world.tabIndex=-1;
 for(const b of document.querySelectorAll('[data-action]'))b.onclick=()=>{action(b.dataset.action);if(state()==='driving')world.focus({preventScroll:true});};
@@ -245,9 +395,13 @@ for(const b of document.querySelectorAll('[data-drive]')){
   b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);touch.set(e.pointerId,b.dataset.drive);b.classList.add('pressed');};
   b.onpointerup=b.onpointercancel=b.onlostpointercapture=e=>{touch.delete(e.pointerId);if(![...touch.values()].includes(b.dataset.drive))b.classList.remove('pressed');};
 }
-const commands={KeyT:'trial',KeyC:'camera',KeyR:'reset',KeyE:'interact',Escape:'pause'};
+const commands={KeyT:'trial',KeyC:'camera',KeyR:'reset',KeyE:'interact',KeyL:'landmarks',Escape:'pause'};
 addEventListener('keydown',e=>{
   if(!ready||e.altKey||e.metaKey||e.ctrlKey||state()==='paused')return;
+  if(landmarkCard.open){
+    if(!e.repeat&&(e.code==='KeyL'||e.code==='KeyE')){e.preventDefault();landmarkCard.close();}
+    return;
+  }
   if(e.code==='Space'&&e.target instanceof HTMLButtonElement)return;
   const drive=/^(Key[WASD]|Arrow(Up|Left|Down|Right)|Space)$/.test(e.code);
   if(state()==='menu'&&(drive||e.code==='KeyT')){start(e.code==='KeyT');if(e.code==='KeyT')return;}
@@ -257,7 +411,7 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>held.delete(e.code));
 addEventListener('resize',resize);
-addEventListener('blur',clearInput);
+addEventListener('blur',()=>{landmarkPress=null;clearInput();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)showPause();});
 world.addEventListener('webglcontextlost',e=>{e.preventDefault();error(new Error('Graphics paused. Reload to restart the drive.'));});
 function draw(ts){
@@ -265,7 +419,7 @@ function draw(ts){
   // The main menu can be static on battery-friendly or software devices.
   if((softwareGL||reduced)&&state()==='menu'&&!switched&&ts-lastFrame<350){requestAnimationFrame(draw);return;}
   const dt=Math.max(0,Math.min(.1,(ts-lastFrame)/1000||0));lastFrame=ts;
-  if(state()!=='paused'&&!document.hidden){
+  if(state()!=='paused'&&!landmarkCard.open&&!document.hidden){
     const menu=state()==='menu';clock.elapsedTime+=dt;
     if(!menu){
       sample();const before=car.snapshot().resets;car.update(dt);
@@ -273,6 +427,7 @@ function draw(ts){
       race.update(dt);
     }
     const info=car.snapshot(),r=race.snapshot();
+    fx.update(dt,info,world.height);
     people.update(dt,{canInteract:!menu&&r.mode==='free'&&info.speedKmh<12});
     updateCamera(dt,info,menu);
     if(!menu)updateHud(dt,info,r);else switched=false;
@@ -287,9 +442,9 @@ function draw(ts){
 }
 async function boot(){
   setupStage();map=await loadMap();$('load').textContent='Building Miami streets…';await frame();await frame();
-  city=buildCity({scene,map});cityMap=rasterDistrict();
+  city=buildCity({scene,map,detail:compact()||softwareGL?'low':'auto'});cityMap=rasterDistrict();initLandmarks();
   $('load').textContent='Preparing the Pelagos R…';await frame();
-  car=await createVehicle({scene,map,colliders:city.colliders,input});
+  car=await createVehicle({scene,map,colliders:city.colliders,deckSurfaces:city.deckSurfaces,input});
   // Software WebGL cannot afford full scene refraction on every frame.
   // Keep the same model, textures and rig. Approximate tint at reduced quality.
   if(softwareGL)car.root.traverse(o=>{
@@ -298,6 +453,7 @@ async function boot(){
       m.transmission=0;m.transparent=true;m.opacity=.29;m.depthWrite=false;m.needsUpdate=true;
     }
   });
+  fx=createDriveFeedback({scene,software:softwareGL});
   race=createRace({scene,map,playerPosition:car.position});
   people=createInteractions({scene,map,playerPosition:car.position,clock});
   $('tour').textContent=map.routeName+' · '+(map.routeLength/1000).toFixed(2)+' km · '+map.checkpoints.length+' gates';

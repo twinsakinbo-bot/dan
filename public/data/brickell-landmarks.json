@@ -1,0 +1,34 @@
+[
+  {
+    "id":"icon-brickell-south",
+    "buildingId":"osm/way/296968436/brickell/0",
+    "title":"Icon Brickell South Tower",
+    "description":"Residential tower at the south end of the Miami River crossing, part of Arquitectonica’s three-tower Icon Brickell complex.",
+    "sourceUrl":"https://arquitectonica.com/architecture/project/icon-brickell-w-hotel/",
+    "heightArchitecturalM":178.6,
+    "heightSourceUrl":"https://www.skyscrapercenter.com/building/icon-brickell-south-tower/2405",
+    "renderFamily":"river-podium"
+  },
+  {
+    "id":"sls-lux-brickell",
+    "buildingId":"osm/way/954745216/brickell/0",
+    "title":"SLS Lux Brickell",
+    "description":"Arquitectonica designed this 57-storey hotel and residential tower beside Brickell City Centre.",
+    "sourceUrl":"https://arquitectonica.com/architecture/project/sls-lux/",
+    "heightArchitecturalM":181.4,
+    "heightSourceUrl":"https://www.skyscrapercenter.com/miami/sls-lux-brickell/17034",
+    "floorCount":57,
+    "renderFamily":"vertical-glass"
+  },
+  {
+    "id":"panorama-tower",
+    "buildingId":"osm/way/676817045/brickell/0",
+    "title":"Panorama Tower",
+    "description":"The high-rise at 1100 Brickell Bay Drive. Its height to the architectural top differs from its height to the very tip.",
+    "sourceUrl":"https://www.panoramatower.com/",
+    "heightArchitecturalM":251.9,
+    "heightTipM":264.3,
+    "heightSourceUrl":"https://www.skyscrapercenter.com/miami/panorama-tower/781",
+    "renderFamily":"crown"
+  }
+]

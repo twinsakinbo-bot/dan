@@ -1,5 +1,6 @@
 /** Offline Downtown Miami map. No tiles, remote queries, geolocation or live geodata. */
-export const MAP_URL = new URL('data/downtown-miami.json', globalThis.document?.baseURI ?? 'http://localhost/');
+export const MAP_URL = new URL('data/miami-v02.json', globalThis.document?.baseURI ?? 'http://localhost/');
+export const LANDMARKS_URL = new URL('brickell-landmarks.json', MAP_URL);
 export const MAP_ATTRIBUTION_URL = 'https://www.openstreetmap.org/copyright';
 export const MAP_DATA_LICENSE_URL = 'https://opendatacommons.org/licenses/odbl/1-0/';
 
@@ -25,5 +26,17 @@ export function validateMap(map) {
 export async function loadMap(url = MAP_URL) {
   const response = await fetch(url, {credentials:'same-origin'});
   if (!response.ok) throw new Error(`Miami map file unavailable (HTTP ${response.status}). Open the game through the included local server.`);
-  return validateMap(await response.json());
+  const raw = validateMap(await response.json());
+  if (!raw.expansion || new URL(url, MAP_URL).href !== MAP_URL.href) return raw;
+  // Separate small editorial facts (independent sources); no third-party runtime request.
+  let landmarks = [];
+  try {
+    const index = await fetch(LANDMARKS_URL, {credentials:'same-origin'});
+    if(index.ok){
+      const rows = await index.json();
+      const ids = new Set(raw.buildings.map(b=>b.id));
+      if(Array.isArray(rows)) landmarks=rows.filter(b=>ids.has(b?.buildingId) && typeof b.title==='string' && Number.isFinite(b.heightArchitecturalM));
+    }
+  } catch {}
+  return {...raw, landmarks};
 }

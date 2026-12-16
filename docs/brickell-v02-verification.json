@@ -1,0 +1,18 @@
+{
+  "pass": true,
+  "oldCourseExact": true,
+  "source": "miami-v02.json",
+  "sha256": "10579d1e67a6c1f6c69a0a5637670bd4d5e067ee203cb01d4c6050b826c8399d",
+  "directedEdgesChecked": 236,
+  "slopeMaximumPercent": 7.899,
+  "allGradeEndpointsMatched": true,
+  "newRoadWayIds": 268,
+  "newNamedRoads": 25,
+  "newBuildings": 177,
+  "connectorDistanceM": {
+    "outbound": 2221.93,
+    "return": 1875.03
+  },
+  "landmarks": 3,
+  "note": "Exact map topology, coordinate and local elevation QA; game/browser/performance measured separately."
+}
